@@ -125,6 +125,7 @@ GPU_BUILD_DIR := $(BUILD_DIR)/gpu
 GPU_TEST_BIN := $(GPU_BUILD_DIR)/test_correctness
 GPU_EDGE_TEST_BIN := $(GPU_BUILD_DIR)/test_gpu_correctness
 GPU_BENCH_BIN := $(GPU_BUILD_DIR)/bench_gpu
+GPU_V8_FLIPPED_SRCS := cpu/core.cpp gpu/spr/spr_v8_flipped.cu bench/bench.cpp
 GPU_KERNEL_SRCS := $(wildcard gpu/spr/*.cu)
 GPU_COMMON_SRCS := cpu/core.cpp gpu/libs.cu $(GPU_KERNEL_SRCS)
 GPU_BENCH_SRCS := $(GPU_COMMON_SRCS) bench/bench.cpp
@@ -185,6 +186,14 @@ $(PEAKS_BIN): bench/peaks.cpp $(BUILD_CONFIG) $(BUILD_CHANGED)
 
 build-gpu: $(GPU_TEST_BIN) $(GPU_EDGE_TEST_BIN) $(GPU_BENCH_BIN)
 
+.PHONY: build-v8-flipped
+build-v8-flipped: $(GPU_BUILD_DIR)/bench_v8_flipped
+
+$(GPU_BUILD_DIR)/bench_v8_flipped: $(GPU_V8_FLIPPED_SRCS) gpu/spr/spr_v8_wide.cu $(GPU_HEADERS) Makefile
+	@mkdir -p "$(@D)"
+	$(NVCC) -ccbin "$(CXX)" $(CPPFLAGS) $(NVCCFLAGS) \
+		-arch=$(CUDA_ARCH) -Xcompiler=-fopenmp $(GPU_V8_FLIPPED_SRCS) -o "$@"
+
 $(GPU_TEST_BIN): $(GPU_SRCS) $(GPU_HEADERS) Makefile
 	@mkdir -p "$(@D)"
 	$(NVCC) -ccbin "$(CXX)" $(CPPFLAGS) $(NVCCFLAGS) \
@@ -204,7 +213,7 @@ $(GPU_EDGE_TEST_BIN): $(GPU_EDGE_TEST_SRCS) $(GPU_HEADERS) Makefile
 		$(GPU_EDGE_TEST_SRCS) -lcublas -o "$@"
 
 TWO_GPU_SRCS := cpu/core.cpp gpu/libs.cu gpu/spr/spr_v8.cu gpu/spr/spr_v8_wide.cu gpu/spr/spr_v9.cu \
-                bench/two_gpu/v8_flipped.cu bench/two_gpu/cublas_xt.cu bench/two_gpu/main.cu
+                gpu/spr/spr_v8_flipped.cu bench/two_gpu/cublas_xt.cu bench/two_gpu/main.cu
 .PHONY: build-two-gpu
 build-two-gpu: $(GPU_BUILD_DIR)/bench_two_gpu
 
@@ -249,6 +258,7 @@ help:
 		'make test            Correctness of every kernel vs an FP64 reference (TEST_ARGS="spr. tcsc." filters)' \
 		'make bench           Run bench_cpu with BENCH_ARGS (see bench/bench.cpp)' \
 		'make build-gpu       Build CUDA kernels, both correctness suites and bench_gpu (requires NVCC)' \
+		'make build-v8-flipped Build a single-GPU benchmark with only spr.v8.flipped.cuda' \
 		'make test-gpu        Run common correctness and GPU edge cases (TEST_ARGS filters)' \
 		'make bench-gpu       Run bench_gpu with BENCH_ARGS' \
 		'make plots           Offline campaign plots (RESULTS=campaign directory, optional PLOT_DIR)' \
