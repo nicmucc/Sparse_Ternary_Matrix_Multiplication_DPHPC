@@ -130,7 +130,7 @@ GPU_COMMON_SRCS := cpu/core.cpp gpu/libs.cu $(GPU_KERNEL_SRCS)
 GPU_BENCH_SRCS := $(GPU_COMMON_SRCS) bench/bench.cpp
 GPU_SRCS := $(GPU_COMMON_SRCS) tests/test_correctness.cpp
 GPU_EDGE_TEST_SRCS := $(GPU_COMMON_SRCS) tests/test_gpu_correctness.cpp
-GPU_HEADERS := $(wildcard include/spr/*.hpp)
+GPU_HEADERS := $(wildcard include/spr/*.hpp include/spr/*.cuh)
 
 RUN_ENV := OMP_NUM_THREADS=$(THREADS) OPENBLAS_NUM_THREADS=$(THREADS) VECLIB_MAXIMUM_THREADS=$(THREADS)
 
@@ -202,6 +202,16 @@ $(GPU_EDGE_TEST_BIN): $(GPU_EDGE_TEST_SRCS) $(GPU_HEADERS) Makefile
 	$(NVCC) -ccbin "$(CXX)" $(CPPFLAGS) $(NVCCFLAGS) \
 		-arch=$(CUDA_ARCH) -Xcompiler=-fopenmp \
 		$(GPU_EDGE_TEST_SRCS) -lcublas -o "$@"
+
+TWO_GPU_SRCS := cpu/core.cpp gpu/libs.cu gpu/spr/spr_v8.cu gpu/spr/spr_v8_wide.cu gpu/spr/spr_v9.cu \
+                bench/two_gpu/v8_flipped.cu bench/two_gpu/cublas_xt.cu bench/two_gpu/main.cu
+.PHONY: build-two-gpu
+build-two-gpu: $(GPU_BUILD_DIR)/bench_two_gpu
+
+$(GPU_BUILD_DIR)/bench_two_gpu: $(TWO_GPU_SRCS) $(GPU_HEADERS) Makefile
+	@mkdir -p "$(@D)"
+	$(NVCC) -ccbin "$(CXX)" $(CPPFLAGS) $(NVCCFLAGS) \
+		-arch=$(CUDA_ARCH) -Xcompiler=-fopenmp $(TWO_GPU_SRCS) -lcublas -o "$@"
 
 bench-gpu: $(GPU_BENCH_BIN)
 	$(RUN_ENV) "$(GPU_BENCH_BIN)" $(BENCH_ARGS)

@@ -5,7 +5,7 @@
 #include <limits>
 #include <vector>
 
-#include "spr/kernel.hpp"
+#include "spr/cuda_launch.cuh"
 
 namespace spr {
 namespace {
@@ -72,7 +72,7 @@ void upload(T*& device, const std::vector<T>& host, const char* name) {
     cuda_check(cudaMemcpy(device, host.data(), bytes, cudaMemcpyHostToDevice), name);
 }
 
-class SPRV8CUDA final : public Kernel {
+class SPRV8CUDA final : public CudaLaunch {
     int K_ = 0, N_ = 0, k_ = 0;
     size_t output_adds_ = 0;
 
@@ -251,7 +251,7 @@ public:
         }
     }
 
-    void run(IO& io) override {
+    void enqueue(IO& io) override {
         check_io(io);
         if (!io.M || !N_)
             return;
@@ -277,7 +277,6 @@ public:
             default: throw std::logic_error("spr.v8.cuda: invalid prepared k");
         }
         cuda_check(cudaGetLastError(), "launch spr_v8_kernel");
-        cuda_check(cudaDeviceSynchronize(), "execute spr_v8_kernel");
     }
 
     void finish(IO& io) override {

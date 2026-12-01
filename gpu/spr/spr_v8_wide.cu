@@ -6,10 +6,19 @@
 #include <type_traits>
 #include <vector>
 
-#include "spr/kernel.hpp"
+#include "spr/cuda_launch.cuh"
 
 namespace spr {
 namespace {
+
+// The benchmark builds the G=1 (weight-block-first) grid from the same kernel.
+#ifdef SPR_V8_FLIPPED
+constexpr bool flipped = true;
+constexpr char kernel_name[] = "spr.v8.flipped.cuda";
+#else
+constexpr bool flipped = false;
+constexpr char kernel_name[] = "spr.v8.wide.cuda";
+#endif
 
 void cuda_check(cudaError_t status, const char* operation) {
     if (status != cudaSuccess)
@@ -33,11 +42,12 @@ template<int KW, class Mask>
 __global__ void spr_v8_wide_kernel(const float* X, float* Y, int M,
                               const BlockMetadata* blocks, const Slot<Mask>* slots,
                               const uint16_t* rows) {
-    const size_t m = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    const size_t tile = flipped ? blockIdx.y : blockIdx.x;
+    const size_t m = tile * blockDim.x + threadIdx.x;
     if (m >= size_t(M))
         return;
 
-    const size_t b = blockIdx.y;
+    const size_t b = flipped ? blockIdx.x : blockIdx.y;
     const BlockMetadata block = blocks[b];
     float y[KW] = {};
     size_t row = block.row;
@@ -72,7 +82,7 @@ void upload(T*& device, const std::vector<T>& host, const char* name) {
     cuda_check(cudaMemcpy(device, host.data(), bytes, cudaMemcpyHostToDevice), name);
 }
 
-class SPRV8WideCUDA final : public Kernel {
+class SPRV8WideCUDA final : public CudaLaunch {
     int K_ = 0, N_ = 0, k_ = 0;
     size_t output_adds_ = 0;
 
@@ -95,7 +105,7 @@ class SPRV8WideCUDA final : public Kernel {
     std::vector<Binding> bindings_;
 
     void check_io(const IO& io) const {
-        if (io.M < 0 || io.K != K_ || io.N != N_)
+        if (io.M < 0 || (flipped && io.M > 65535 * 128) || io.K != K_ || io.N != N_)
             throw std::invalid_argument("spr.v8.wide.cuda: IO shape differs from prepared weights");
     }
 
@@ -126,7 +136,9 @@ class SPRV8WideCUDA final : public Kernel {
     template<int KW>
     void launch(const Binding& binding) {
         constexpr int threads = 128;
-        const dim3 grid((size_t(binding.M) + threads - 1) / threads, blocks_.size());
+        const unsigned tiles = (size_t(binding.M) + threads - 1) / threads;
+        const unsigned weights = static_cast<unsigned>(blocks_.size());
+        const dim3 grid = flipped ? dim3(weights, tiles) : dim3(tiles, weights);
         using Mask = std::conditional_t<(KW <= 32), uint32_t, uint64_t>;
         spr_v8_wide_kernel<KW><<<grid, threads>>>(binding.d_x, binding.d_y, binding.M,
                                             d_blocks_, static_cast<const Slot<Mask>*>(d_slots_), d_rows_);
@@ -142,11 +154,12 @@ public:
         free_bindings();
     }
 
-    std::string name() const override { return "spr.v8.wide.cuda"; }
+    std::string name() const override { return kernel_name; }
     bool uses_k() const override { return true; }
     Layout layout() const override { return Layout::ColMajor; }
 
     bool supports(int M, int K, int N, const Params& p) const override {
+        if (flipped && M > 65535 * 128) return false;
         return M >= 0 && K >= 0 && K <= 65535 &&
                ((p.k >= 1 && p.k <= 16) || p.k == 24 || p.k == 32 || p.k == 48 || p.k == 64) &&
                N >= 0 && N <= 65535 * p.k;
@@ -271,7 +284,7 @@ public:
         }
     }
 
-    void run(IO& io) override {
+    void enqueue(IO& io) override {
         check_io(io);
         if (!io.M || !N_)
             return;
@@ -301,7 +314,6 @@ public:
             default: throw std::logic_error("spr.v8.wide.cuda: invalid prepared k");
         }
         cuda_check(cudaGetLastError(), "launch spr_v8_wide_kernel");
-        cuda_check(cudaDeviceSynchronize(), "execute spr_v8_wide_kernel");
     }
 
     void finish(IO& io) override {
@@ -324,6 +336,6 @@ public:
     }
 };
 
-SPR_REGISTER_KERNEL("spr.v8.wide.cuda", SPRV8WideCUDA);
+SPR_REGISTER_KERNEL(kernel_name, SPRV8WideCUDA);
 } // namespace
 } // namespace spr

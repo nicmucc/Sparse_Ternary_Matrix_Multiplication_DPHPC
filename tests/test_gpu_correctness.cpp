@@ -5,8 +5,74 @@
 #include <cmath>
 #include <cstdio>
 #include <random>
+#include <stdexcept>
 
 #include "spr/kernel.hpp"
+
+namespace {
+
+void check_v9_pairs(spr::Kernel& kernel) {
+    constexpr int M = 129, K = 6;
+    for (int k : {3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 24, 32, 48, 64}) {
+        const int N = 2 * k + 1;
+        std::vector<int8_t> W(K * N, 0);
+        // First block: two P rows, one -P, and two rows of a lone negative pattern.
+        for (int r = 0; r < 3; ++r) {
+            W[r * N] = r < 2 ? 1 : -1;
+            W[r * N + k - 1] = -W[r * N];
+        }
+        W[3 * N + 1] = W[4 * N + 1] = -1;
+        // Empty middle block. The one-column tail has both orientations.
+        W[N - 1] = W[5 * N + N - 1] = -1;
+        W[2 * N + N - 1] = 1;
+        spr::Params params;
+        params.k = k;
+        kernel.prepare(W.data(), K, N, params);
+        // Eight participating rows across blocks, four scatter adds and two pair differences.
+        if (kernel.adds_per_row() != 14)
+            throw std::runtime_error("v9 opposite-pair operation count mismatch");
+
+        std::vector<float> X(K * M), Y(N * M, 123.f);
+        for (int m = 0; m < M; ++m)
+            for (int r = 0; r < K; ++r)
+                X[r * M + m] = m < K ? float(r == m) : float((m + 3 * r) % 11 - 5);
+        spr::IO io{M, K, N, X.data(), Y.data()};
+        kernel.bind(io);
+        kernel.run(io);
+        kernel.finish(io);
+        for (int n = 0; n < N; ++n) {
+            for (int m = 0; m < M; ++m) {
+                int expected = 0;
+                for (int r = 0; r < K; ++r)
+                    expected += int(X[r * M + m]) * W[r * N + n];
+                if (Y[n * M + m] != expected)
+                    throw std::runtime_error("v9 opposite-pair output mismatch at width " +
+                                             std::to_string(k));
+            }
+        }
+    }
+
+    // At the 16-bit length limit, first test a lone -P, then an asymmetric pair.
+    constexpr int max_k_rows = 65535;
+    std::vector<int8_t> W(max_k_rows, -1);
+    std::vector<float> X(max_k_rows, 1.f);
+    float y;
+    spr::IO io{1, max_k_rows, 1, X.data(), &y};
+    spr::Params params;
+    params.k = 1;
+    for (int positives : {0, 1}) {
+        if (positives) W.back() = 1;
+        kernel.prepare(W.data(), max_k_rows, 1, params);
+        kernel.bind(io);
+        kernel.run(io);
+        kernel.finish(io);
+        if (y != 2 * positives - max_k_rows ||
+            kernel.adds_per_row() != max_k_rows + 1 + positives)
+            throw std::runtime_error("v9 maximum-length pair mismatch");
+    }
+}
+
+} // namespace
 
 int main(int argc, char** argv) {
     try {
@@ -18,6 +84,10 @@ int main(int argc, char** argv) {
             if (!matches) continue;
             ++selected;
             auto kernel = spr::make_kernel(name);
+            if (name == "spr.v9.cuda") {
+                check_v9_pairs(*kernel);
+                std::puts("PASS spr.v9.cuda: opposite-pattern output and operation counts");
+            }
             std::mt19937 rng(42);
             struct Shape { int M, K, N; };
             const Shape shapes[] = {
