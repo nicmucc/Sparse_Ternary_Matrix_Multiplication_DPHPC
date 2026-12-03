@@ -6,6 +6,9 @@
 /data/*
 !/data/.gitkeep
 
+# LLM runs
+llm/runs/
+
 # matplotlib cache of scripts/spr/spr_threads.py
 /.cache/
 

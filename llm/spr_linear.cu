@@ -137,6 +137,70 @@ __global__ void spr_v8(const __half* x, __half* y, int M, float gamma, const Blo
             y[(b * width + j) * M + m] = __float2half_rn(gamma * out[j]);
 }
 
+__global__ void spr_decode(const __half* x, __half* y, const Block* blocks,
+                           const Slot* slots, const uint16_t* rows, int n,
+                           int end0, int end1, float g0, float g1, float g2) {
+    const int lane = threadIdx.x % 32;
+    const int b = (blockIdx.x * blockDim.x + threadIdx.x) / 32;
+    if (b * width >= n)
+        return;
+
+    const Block block = blocks[b];
+    size_t row = block.row;
+    float out[width] = {};
+    for (int d = 0; d < block.count; ++d) {
+        const Slot slot = slots[block.slot + d];
+        float partial = 0;
+        for (int t = lane; t < slot.len; t += 32)
+            partial += __half2float(x[rows[row + t]]);
+        row += slot.len;
+#pragma unroll
+        for (int j = 0; j < width; ++j) {
+            if (slot.positive & (1u << j))
+                out[j] += partial;
+            if (slot.negative & (1u << j))
+                out[j] -= partial;
+        }
+    }
+#pragma unroll
+    for (int j = 0; j < width; ++j) {
+        for (int offset = 16; offset; offset /= 2)
+            out[j] += __shfl_down_sync(0xffffffff, out[j], offset);
+        const int col = b * width + j;
+        if (lane == 0 && col < n) {
+            const float scale = col < end0 ? g0 : (col < end1 ? g1 : g2);
+            y[col] = __float2half_rn(out[j] * scale);
+        }
+    }
+}
+
+at::Tensor decode(const at::Tensor& x, const at::Tensor& blocks, const at::Tensor& slots,
+                  const at::Tensor& rows, int64_t n, int end0, int end1,
+                  double g0, double g1, double g2) {
+    TORCH_CHECK(x.is_cuda() && x.scalar_type() == at::kHalf && x.dim() >= 1 &&
+                    x.numel() == x.size(-1) && x.is_contiguous(),
+                "expected one contiguous FP16 activation row");
+    TORCH_CHECK(n > 0 && n <= 65535 * width && end0 > 0 && end0 <= end1 && end1 <= n,
+                "invalid projection boundaries");
+    for (const auto* buf : {&blocks, &slots, &rows})
+        TORCH_CHECK(buf->device() == x.device() && buf->is_contiguous() &&
+                        buf->scalar_type() == at::kByte, "invalid packed buffer");
+    const int groups = (n + width - 1) / width;
+    TORCH_CHECK(blocks.numel() == groups * sizeof(Block), "packed block count differs from N");
+    c10::cuda::CUDAGuard guard(x.device());
+    auto shape = x.sizes().vec();
+    shape.back() = n;
+    auto y = at::empty(shape, x.options());
+    auto stream = at::cuda::getCurrentCUDAStream(x.get_device());
+    spr_decode<<<(groups + 3) / 4, 128, 0, stream.stream()>>>(
+        reinterpret_cast<const __half*>(x.data_ptr<at::Half>()),
+        reinterpret_cast<__half*>(y.data_ptr<at::Half>()),
+        static_cast<const Block*>(blocks.data_ptr()), static_cast<const Slot*>(slots.data_ptr()),
+        static_cast<const uint16_t*>(rows.data_ptr()), n, end0, end1, g0, g1, g2);
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
+    return y;
+}
+
 at::Tensor linear(const at::Tensor& x, const at::Tensor& blocks, const at::Tensor& slots,
                   const at::Tensor& rows, int64_t N, double gamma) {
     TORCH_CHECK(x.is_cuda() && x.scalar_type() == at::kHalf && x.dim() == 2,
@@ -180,4 +244,5 @@ at::Tensor linear(const at::Tensor& x, const at::Tensor& blocks, const at::Tenso
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
     m.def("pack", &pack);
     m.def("linear", &linear);
+    m.def("decode", &decode);
 }
