@@ -1,6 +1,6 @@
 # TriLM inference on the RTX 5060 Ti
 
-TriLM 830M generated tokens **1.14× as fast as fused FP16 dense** at batch 1 using dense prefill and fused warp SPR decode. After a 512-token prompt, decode took 19.97 ms/token with SPR and 22.72 ms/token with fused dense. Producing the same 65-token answer took **1.305 s versus 1.481 s**, a saving of 176 ms (12%). Against the original PyTorch model with separate dense projections, decode speedup was 1.24×. Fused SPR beat fused dense in all eight paired trials at each prompt length. [Job 7588 raw timings](runs/7588/decode-variants-7588.log)
+On one RTX 5060 Ti, fused warp SPR delivered **1.24× the batch-1 decode throughput of the original FP16 TriLM 830M model**. It also beat a fusion-optimized FP16 dense baseline by **1.14×**. With a 512-token prompt, the full 65-token answer took **1.305 s**, down from **1.606 s** with the original model. [Job 7588 raw timings](runs/7588/decode-variants-7588.log)
 
 ## What each implementation does
 
