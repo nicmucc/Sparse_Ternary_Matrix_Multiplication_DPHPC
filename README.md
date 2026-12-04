@@ -16,7 +16,8 @@ include/spr/harness.hpp    problems, saved datasets, verification, layout conver
 include/spr/cache.hpp      cache sizes detected at runtime (tiled SPR versions)
 cpu/core.cpp               registry, FP64 reference, machine info
 cpu/spr/                   our SPR kernels: spr.naive, spr.v0 ... spr.v9
-gpu/spr/                   CUDA SPR kernels: v0 ... v4
+gpu/spr/                   CUDA SPR kernels: v0 through v11, plus wide and flipped v8
+gpu/libs.cu                cuBLAS and cuSPARSE baselines
 cpu/orig/                  thin wrappers around the papers' kernels (see cpu/orig/README.md)
 cpu/libs.cpp               dense baselines: naive loop, BLAS, Eigen dense, Eigen sparse
 third_party/               the papers' code, unmodified (see third_party/README.md)
@@ -28,8 +29,6 @@ bench/peaks.cpp            machine compute and bandwidth ceilings
 bench/papers_cpu.sh        smoke, pilot or full D-INFK campaign
 bench/campaign.py, campaign_plots.py   bounded tuning, held-out evaluation and plots
 bench/v8_adapter.cpp       instantiate fixed tiles from the unmodified SPR v8 source
-scripts/generate_data.py   saved datasets (make data), readable by bench_cpu --dataset
-results/                  recorded measurements, plots and historical source snapshots
 build/<profile>/          generated executables and objects (ignored by Git)
 ```
 
@@ -38,7 +37,8 @@ build/<profile>/          generated executables and objects (ignored by Git)
 | Prefix | What | Source |
 |---|---|---|
 | `spr.*` | our SPR versions (naive and v0 ... v9: compiled tree, flat format, tiling, OpenMP) | `cpu/spr/` |
-| `spr.v0.cuda` ... `spr.v4.cuda` | CUDA SPR: initial implementation, compact metadata, coalesced input/scratch, cooperative reductions and segment sums | `gpu/spr/` |
+| `spr.v0.cuda` through `spr.v11.cuda` | CUDA SPR variants, including v11 for a single input row | `gpu/spr/` |
+| `lib.cublas.cuda`, `lib.cusparse.cuda` | FP32 dense SGEMM and CSR SpMM | `gpu/libs.cu` |
 | `tcsc.*` | the FP32 CPU kernels of the TCSC paper (88: naive ladder, merged, GroupMin/GroupMid in col- and row-major, AVX2 and AVX-512, GEMV) | `third_party/SSR-ternaryLLM-repo/ternaryLLM_CPU` |
 | `ssr.*` | SSR scalar (and a patched copy of it), AVX2 `vec_L2..L8`, `unroll8/16_v2` | `third_party/SSR-ternaryLLM-repo/SSR` |
 | `rsr.*` | RSR / RSR++ in the fp32 version the SSR paper benchmarked | `third_party/SSR-ternaryLLM-repo/SSR/SSR/original_rsr` |
@@ -52,7 +52,7 @@ and shape limits, and the upstream functions that are not wrapped and why.
 
 Requires a C++17 compiler with OpenMP and Make. BLAS (Accelerate on macOS, OpenBLAS elsewhere)
 and Eigen are optional: without them the `lib.dense_blas` / `lib.eigen_*` kernels are not built.
-The dataset generator requires NumPy and the plots Matplotlib (`python3 -m pip install -r requirements.txt`).
+Install NumPy and Matplotlib for benchmark plotting with `python3 -m pip install -r requirements.txt`.
 On macOS: `brew install libomp eigen` (Apple clang uses Homebrew's libomp).
 
 ```sh
@@ -99,27 +99,16 @@ Override `NVCC`, `CXX`, `NVCCFLAGS` or `CUDA_ARCH` as needed; CUDA defaults to
 all-zero blocks, ragged shapes, k=1/3/8/16, the 16-bit K boundary, two input bindings,
 and three runs per binding. It supplements the shared correctness suite.
 
-CUDA sources are `spr_v0.cu` through `spr_v4.cu`, registered as
-`spr.v0.cuda` through `spr.v4.cuda`. Filter with `.cuda` to select
-all CUDA versions.
+Filter with `.cuda` to select all CUDA kernels, including the cuBLAS and cuSPARSE baselines.
 The dedicated [GPU comparison](bench/GPU_COMPARE.md) runs correctness tests before
 timing a selected pair (default v2/v3), and produces CSV data and plots. It measures
-CUDA-event and end-to-end timings, including input transposition in `bind()`.
+CUDA-event and end-to-end timings. The end-to-end interval starts after host layout conversion and includes input upload, synchronized execution, and output download.
 For v2/v4, submit `sbatch bench/gpu_compare.sbatch smoke 30 v2 v4`, then
 `sbatch bench/gpu_compare.sbatch full 30 v2 v4` after smoke succeeds.
 
-`Makefile` is the current build entry point. The tracked `build-fixed/` directory
-and source copies under `results/` are historical artifacts, not active build inputs.
-
 ## Benchmark
 
-[Published Xeon results and plots](results/xeon-gold-6240/README.md) include
-the full tuning sweep, held-out evaluation, selected kernels and machine metadata
-from Slurm job 4329. The six original figures are embedded there.
-
-~~~sh
-make plots PYTHON=.venv/bin/python RESULTS=results/xeon-gold-6240 PLOT_DIR=build/plots/xeon-gold-6240
-~~~
+Historical benchmark artifacts are archived at commit `203294e`. The Xeon campaign includes the tuning sweep, held-out evaluation, and machine metadata from Slurm job 4329. [Xeon results and plots](https://github.com/nicmucc/Sparse_Ternary_Matrix_Multiplication_DPHPC/blob/203294e1a2cab275396ea4d7fcf3699d14260db6/results/xeon-gold-6240/README.md) · [RTX benchmark suite](https://github.com/nicmucc/Sparse_Ternary_Matrix_Multiplication_DPHPC/blob/203294e1a2cab275396ea4d7fcf3699d14260db6/results/rtx_suite/6692/README.md)
 
 Use the cluster campaign below for a fresh pilot or full run. For individual
 kernel measurements, use the existing driver directly.
@@ -217,13 +206,13 @@ bash bench/papers_cpu.sh smoke
 
 ### Saved datasets
 
+The CPU and GPU benchmarks generate seeded inputs in memory by default. To use existing datasets, pass one or more directories to `--dataset` as a comma-separated list.
+
 ```sh
-make data                                                   # data/benchmarks (gitignored)
-make bench BENCH_ARGS="--dataset data/benchmarks/m16_k1024_n1024_s0.95_seed42 --k 2,3,4 --kernels spr.v8.b32,ssr."
+make bench BENCH_ARGS="--dataset /path/to/dataset --k 4 --kernels spr.v8.b32"
 ```
 
-`--dataset` takes one or more dataset directories (comma separated) instead of random matrices.
-M, K, N and the sparsity come from each `metadata.json`. Bias and PReLU are not part of the timed `Y = XW`.
+Each directory contains `metadata.json`, a row-major FP32 `X.bin`, and a row-major ternary int8 `W.bin`. The benchmark reads M, K, N, and target sparsity from the metadata and measures `Y = XW`.
 
 ## The kernel API
 
@@ -268,5 +257,3 @@ The vendored files are byte-identical to those commits; local changes are only w
 
 Nicola Mucciaccio, Matteo Meciani, Riccardo Polo, Alexandre Raybaut, Ahmed Tlili.
 Supervisor: Tanja Srindran.
-
-Published [results and plots](results/xeon-gold-6240/README.md) include speedup curves versus thread count for each workload, alongside the original campaign figures. Reproduction instructions are included.

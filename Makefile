@@ -14,10 +14,6 @@ THREADS   ?= 1
 TEST_ARGS  ?=
 BENCH_ARGS ?=
 
-DATA_DIR      ?= data/benchmarks
-GENERATE_ARGS ?=
-OVERWRITE     ?= 0
-
 # --- Flags -------------------------------------------------------------------
 # One set of flags for EVERY kernel (ours and the papers'), as in the papers: host ISA
 # (AVX2 / AVX-512 on x86) and fast-math (the TCSC paper used MSVC /Ox /fp:fast).
@@ -155,7 +151,7 @@ endif
 # --- Build -------------------------------------------------------------------
 
 .DEFAULT_GOAL := build
-.PHONY: build test bench plots data clean help FORCE build-gpu test-gpu bench-gpu
+.PHONY: build test bench plots clean help FORCE build-gpu test-gpu bench-gpu
 
 build: $(TEST_BIN) $(BENCH_BIN) $(PEAKS_BIN)
 
@@ -212,16 +208,6 @@ $(GPU_EDGE_TEST_BIN): $(GPU_EDGE_TEST_SRCS) $(GPU_HEADERS) Makefile
 		-arch=$(CUDA_ARCH) -Xcompiler=-fopenmp \
 		$(GPU_EDGE_TEST_SRCS) -lcublas -lcusparse -o "$@"
 
-TWO_GPU_SRCS := cpu/core.cpp gpu/libs.cu gpu/spr/spr_v8.cu gpu/spr/spr_v8_wide.cu gpu/spr/spr_v9.cu \
-                gpu/spr/spr_v8_flipped.cu bench/two_gpu/cublas_xt.cu bench/two_gpu/main.cu
-.PHONY: build-two-gpu
-build-two-gpu: $(GPU_BUILD_DIR)/bench_two_gpu
-
-$(GPU_BUILD_DIR)/bench_two_gpu: $(TWO_GPU_SRCS) $(GPU_HEADERS) Makefile
-	@mkdir -p "$(@D)"
-	$(NVCC) -ccbin "$(CXX)" $(CPPFLAGS) $(NVCCFLAGS) \
-		-arch=$(CUDA_ARCH) -Xcompiler=-fopenmp $(TWO_GPU_SRCS) -lcublas -lcusparse -o "$@"
-
 bench-gpu: $(GPU_BENCH_BIN)
 	$(RUN_ENV) "$(GPU_BENCH_BIN)" $(BENCH_ARGS)
 
@@ -246,9 +232,6 @@ plots:
 	@test -n "$(RESULTS)" || { echo 'Set RESULTS to a pilot or full campaign directory'; exit 2; }
 	$(PYTHON) bench/campaign_plots.py "$(RESULTS)" $(if $(PLOT_DIR),--out "$(PLOT_DIR)")
 
-data:
-	$(PYTHON) scripts/generate_data.py --benchmark-suite --out "$(DATA_DIR)" $(if $(filter 1,$(OVERWRITE)),--overwrite) $(GENERATE_ARGS)
-
 clean:
 	rm -rf "$(BUILD_DIR)"
 
@@ -262,7 +245,6 @@ help:
 		'make test-gpu        Run common correctness and GPU edge cases (TEST_ARGS filters)' \
 		'make bench-gpu       Run bench_gpu with BENCH_ARGS' \
 		'make plots           Offline campaign plots (RESULTS=campaign directory, optional PLOT_DIR)' \
-		'make data            Generate saved datasets (OVERWRITE=1 regenerates)' \
 		'make clean           Remove the build directory of the selected profile' \
 		'' \
 		'PROFILE=release|sanitizer   separate build per profile' \
