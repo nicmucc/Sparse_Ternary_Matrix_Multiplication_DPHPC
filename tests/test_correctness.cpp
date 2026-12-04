@@ -51,8 +51,9 @@ static std::pair<int, int> check_spr_examples(Kernel& kern) {
     int pass = 0, fail = 0;
     for (const auto& example : examples) {
         const Problem& P = example.problem;
-        for (int k : {1, 3, 16}) {
+        for (int k : {1, 2, 3, 16}) {
             Params p; p.k = k;
+            if (!kern.supports(P.M, P.K, P.N, p)) continue;
             kern.prepare(P.W.data(), P.K, P.N, p);
             Bound b(&kern, P);
             bool ok = true;
@@ -113,8 +114,9 @@ static std::pair<int, int> check_spr_parallel_groups(Kernel& kern) {
     for (int threads : {1, 2, 4, 10, 14}) {
         set_threads(threads);
         for (const auto& P : problems) {
-            for (int k : {3, 8}) {
+            for (int k : {2, 3, 8}) {
                 Params p; p.k = k; p.threads = threads;
+                if (!kern.supports(P.M, P.K, P.N, p)) continue;
                 kern.prepare(P.W.data(), P.K, P.N, p);
                 Bound b(&kern, P);
                 bool ok = true;

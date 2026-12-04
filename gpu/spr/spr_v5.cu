@@ -11,6 +11,8 @@
 namespace spr {
 namespace {
 
+constexpr unsigned threads_per_block = 64;
+
 void cuda_check(cudaError_t status, const char* operation) {
     if (status != cudaSuccess)
         throw std::runtime_error(std::string(operation) + ": " + cudaGetErrorString(status));
@@ -48,6 +50,7 @@ struct BlockMetadata {
 // V5 uses v2's thread mapping and arithmetic order with shared-memory scratch.
 // Each CUDA block handles one SPR weight block and a tile of input rows.
 // Neighboring threads load neighboring floats from the transposed input.
+template<bool shared_scratch>
 __global__ void spr_v5_kernel(const float* X, float* Y, float* scratch,
                               int M, int K, int N, int k, size_t num_blocks,
                               size_t total_segments, const BlockMetadata* blocks,
@@ -61,12 +64,12 @@ __global__ void spr_v5_kernel(const float* X, float* Y, float* scratch,
     
     const BlockMetadata block = blocks[b];
 
-    const float* x = X + m;
     float* y = Y + b * k * M + m; // column-major Y: Y[n * M + m]
-    
-    // Store segment sums and in-place merges in segment-major order.
-    // Each thread owns one slot per segment, so no block-wide barrier is needed.
-    extern __shared__ float buf[];
+
+    // Each thread owns one slot per segment in either scratch layout.
+    extern __shared__ float shared[];
+    float* buf = shared_scratch ? shared + threadIdx.x : scratch + block.seg * M + m;
+    const size_t stride = shared_scratch ? blockDim.x : M;
 
     // accumulate segmented sum
     size_t row = block.row;
@@ -74,8 +77,8 @@ __global__ void spr_v5_kernel(const float* X, float* Y, float* scratch,
         float t = 0.0f;
         int len = seg_len[block.seg + i];
         for(int j = 0; j < len; j++) 
-            t += x[rows[row++] * M];
-        buf[blockDim.x * i + threadIdx.x] = t;
+            t += X[size_t(rows[row++]) * M + m];
+        buf[stride * i] = t;
     }
 
     size_t p = block.pos, n = block.neg, merge = block.merge;
@@ -84,14 +87,14 @@ __global__ void spr_v5_kernel(const float* X, float* Y, float* scratch,
 
         // calculate the output for that level
         float t = 0.0f;
-        for (int i = 0; i < lvl.p_len; ++i) t += buf[pos[p++] * blockDim.x + threadIdx.x];
-        for (int i = 0; i < lvl.n_len; ++i) t -= buf[neg[n++] * blockDim.x + threadIdx.x];
+        for (int i = 0; i < lvl.p_len; ++i) t += buf[pos[p++] * stride];
+        for (int i = 0; i < lvl.n_len; ++i) t -= buf[neg[n++] * stride];
         y[l * size_t(M)] = t; 
 
         // compute the merges
         for(int i = 0; i < lvl.m_len; ++i) {
             const MergeOp op = merges[merge++];
-            buf[op.dst * blockDim.x + threadIdx.x] += buf[op.src * blockDim.x + threadIdx.x];
+            buf[op.dst * stride] += buf[op.src * stride];
 
         }
     }
@@ -139,7 +142,8 @@ public:
     // outside the timed region, exactly as for the CPU spr.v2+ kernels.
     Layout layout() const override { return Layout::ColMajor; }
     bool supports(int M, int K, int N, const Params& p) const override {
-        return M >= 0 && K >= 0 && K <= 65535 && N >= 0 && p.k >= 1 && p.k <= 16;
+        return M >= 0 && K >= 0 && K <= 65535 && p.k >= 1 && p.k <= 16 &&
+               N >= 0 && N <= 65535 * p.k;
     }
 
     ~SPRV2CUDA() override {
@@ -158,7 +162,7 @@ public:
     
     void prepare(const int8_t* W, int K, int N, const Params& p) override {
         if (!supports(0, K, N, p))
-            throw std::invalid_argument("spr.v5.cuda requires 0 <= K <= 65535, N >= 0 and 1 <= k <= 16");
+            throw std::invalid_argument("spr.v5.cuda requires 0 <= K <= 65535, 1 <= k <= 16 and 0 <= N <= 65535*k");
 
         K_ = K; N_ = N;
         k_ = p.k;
@@ -328,6 +332,8 @@ public:
         const size_t x_bytes = M * K * sizeof(float);
         const size_t y_bytes = M * N * sizeof(float);
 
+        bound_M_ = -1;
+
         // free previously allocated buffers
         cuda_check(cudaFree(d_x_), "cudaFree old X");
         cuda_check(cudaFree(d_y_), "cudaFree old Y");
@@ -351,7 +357,16 @@ public:
             cuda_check(cudaMemcpy(d_x_, io.X, x_bytes, cudaMemcpyHostToDevice), "cudaMemcpy X");
         }
 
-        bound_M_ = io.M; // input is sucessfully bound
+        if (M && max_seg_) {
+            int device, shared_limit;
+            cuda_check(cudaGetDevice(&device), "get current device");
+            cuda_check(cudaDeviceGetAttribute(&shared_limit, cudaDevAttrMaxSharedMemoryPerBlock, device),
+                       "get shared memory limit");
+            if (threads_per_block * max_seg_ * sizeof(float) > size_t(shared_limit))
+                cuda_check(cudaMalloc(&d_scratch_, M * total_segments * sizeof(float)), "cudaMalloc scratch");
+        }
+
+        bound_M_ = io.M;
     }
 
      void run(IO& io) override {
@@ -363,36 +378,17 @@ public:
             throw std::logic_error("spr.v5.cuda: call bind() before run()");
         }
 
-        size_t num_threads = 64; // chose some value but we have to tune this to the device. Please watch respective cuda training series video
-
-        // In v1 we have very bad thread access of the form:
-        // Thread 0 --> input row 0, SPR block 0
-        // Thread 1 --> input row 0, SPR block 1
-        // Thread 2 --> input row 0, SPR block 2
-        // since neighboring threads process different blocks this leads to warp divergence as well as poor memory access
-
-        // What we want instead within one warp is something of the form
-        // Thread 0 --> input row 0, SPR block b
-        // Thread 1 --> input row 1, SPR block b
-        // Thread 2 --> input row 2, SPR block b
-        // and thus neighboring threads process the same exact block 
-        // this is SIMILAR tot he SIMD approach we did for CPU
-
-        dim3 grid(
-            (io.M + num_threads - 1) / num_threads, 
-            blocks_.size()
-        );
-
-
-        // Every CUDA block reserves enough scratch for the largest segment count.
-        int shared_mem_size = num_threads * max_seg_ * sizeof(float);
-        
-        spr_v5_kernel<<<grid, num_threads, shared_mem_size>>>(
-            d_x_, d_y_, d_scratch_, io.M, K_, N_, k_,
-            blocks_.size(), seg_len_.size(),
-            d_blocks_, d_seg_len_, d_rows_, d_lvl_meta_,
-            d_pos_, d_neg_, d_merges_);
-        
+        const dim3 grid((io.M + threads_per_block - 1) / threads_per_block, blocks_.size());
+        if (d_scratch_) {
+            spr_v5_kernel<false><<<grid, threads_per_block>>>(
+                d_x_, d_y_, d_scratch_, io.M, K_, N_, k_, blocks_.size(), seg_len_.size(),
+                d_blocks_, d_seg_len_, d_rows_, d_lvl_meta_, d_pos_, d_neg_, d_merges_);
+        } else {
+            const size_t shared_bytes = threads_per_block * max_seg_ * sizeof(float);
+            spr_v5_kernel<true><<<grid, threads_per_block, shared_bytes>>>(
+                d_x_, d_y_, nullptr, io.M, K_, N_, k_, blocks_.size(), seg_len_.size(),
+                d_blocks_, d_seg_len_, d_rows_, d_lvl_meta_, d_pos_, d_neg_, d_merges_);
+        }
         cuda_check(cudaGetLastError(), "launch spr_v5_kernel");
         // the harness uses wall clock timing so I think the run must wait for completion
         cuda_check(cudaDeviceSynchronize(), "execute spr_v5_kernel");
