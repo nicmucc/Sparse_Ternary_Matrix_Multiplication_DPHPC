@@ -97,7 +97,7 @@ int main(int argc, char** argv) {
             int cases = 0;
             for (const auto shape : shapes) {
                 const int M = shape.M, K = shape.K, N = shape.N;
-                for (int k : {1, 3, 8, 16}) {
+                for (int k : {1, 2, 3, 8, 16}) {
                     for (int pattern = 0; pattern < 3; ++pattern) {
                         spr::Params params;
                         params.k = k;
