@@ -21,9 +21,8 @@
 //                       R > 1 also performs one untimed preparation to warm the runtime.
 //   --sparsity-pattern  iid (default), or column_clustered: floor(s*N) leading
 //                       output columns are zero and the remaining columns are dense +/-1.
-//   --dataset D1,D2     instead of random matrices: saved datasets of scripts/generate_data.py
-//                       (make data), e.g. data/benchmarks/m16_k1024_n1024_s0.95_seed42. --M/--K/--N/--s
-//                       are then read from each dataset's metadata.json.
+//   --dataset D1,D2     load saved datasets from comma-separated directories.
+//                       Dimensions and sparsity are read from each metadata.json.
 //
 // Unsupported shapes are skipped silently.
 #include <cstdio>

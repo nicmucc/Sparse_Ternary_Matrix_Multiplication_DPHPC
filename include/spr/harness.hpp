@@ -88,7 +88,7 @@ inline Problem make_problem(int M, int K, int N, double s, uint64_t seed, int re
     return P;
 }
 
-// A saved dataset of scripts/generate_data.py (make data): metadata.json, X.bin (float32, M x K,
+// A saved dataset contains metadata.json and X.bin (float32, M x K,
 // row-major) and W.bin (int8, K x N, row-major). Bias / PReLU files are ignored (we measure Y = XW).
 // *sparsity receives the generator's target zero fraction.
 inline Problem load_dataset(const std::string& dir, int ref_rows = -1, double* sparsity = nullptr) {

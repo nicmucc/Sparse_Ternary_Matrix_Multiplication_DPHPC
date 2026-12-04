@@ -4,7 +4,6 @@
 
 # Data is generated locally
 /data/*
-!/data/.gitkeep
 
 # LLM runs
 llm/runs/

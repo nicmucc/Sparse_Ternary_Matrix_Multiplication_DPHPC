@@ -24,7 +24,7 @@ third_party/               the papers' code, unmodified (see third_party/README.
 tests/test_correctness.cpp every registered kernel vs an FP64 reference
 tests/test_gpu_correctness.cpp  CUDA edge cases, rebinding and repeated inference
 bench/bench.cpp            shared CPU/GPU interleaved benchmark driver -> CSV
-bench/GPU_COMPARE.md       CUDA comparison, correctness, plotting and profiling workflow
+bench/gpu_compare.sbatch   cluster GPU comparison for v1 through v4
 bench/peaks.cpp            machine compute and bandwidth ceilings
 bench/papers_cpu.sh        smoke, pilot or full D-INFK campaign
 bench/campaign.py, campaign_plots.py   bounded tuning, held-out evaluation and plots
@@ -100,11 +100,8 @@ all-zero blocks, ragged shapes, k=1/3/8/16, the 16-bit K boundary, two input bin
 and three runs per binding. It supplements the shared correctness suite.
 
 Filter with `.cuda` to select all CUDA kernels, including the cuBLAS and cuSPARSE baselines.
-The dedicated [GPU comparison](bench/GPU_COMPARE.md) runs correctness tests before
-timing a selected pair (default v2/v3), and produces CSV data and plots. It measures
-CUDA-event and end-to-end timings. The end-to-end interval starts after host layout conversion and includes input upload, synchronized execution, and output download.
-For v2/v4, submit `sbatch bench/gpu_compare.sbatch smoke 30 v2 v4`, then
-`sbatch bench/gpu_compare.sbatch full 30 v2 v4` after smoke succeeds.
+To compare v2 and v4 on the D-INFK cluster, submit `sbatch bench/gpu_compare.sbatch smoke 30 v2 v4`.
+The job checks correctness before collecting CUDA-event and wall-clock timings.
 
 ## Benchmark
 
