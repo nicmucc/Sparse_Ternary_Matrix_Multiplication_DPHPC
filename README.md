@@ -103,6 +103,34 @@ Filter with `.cuda` to select all CUDA kernels, including the cuBLAS and cuSPARS
 To compare v2 and v4 on the D-INFK cluster, submit `sbatch bench/gpu_compare.sbatch smoke 30 v2 v4`.
 The job checks correctness before collecting CUDA-event and wall-clock timings.
 
+### Batch-1 CUDA benchmark
+
+On a GPU compute node with CUDA loaded, run the batch-1 comparison with one fixed SPR width.
+
+```sh
+kernels='=spr.v11.cuda,=lib.cublas.cuda,=lib.cusparse.cuda'
+make bench-gpu CUDA_ARCH=sm_120 BENCH_ARGS="--M 1 --K 1024 --N 4096 --s 0,0.5,0.9,0.99 --k 3 --kernels $kernels --verify $kernels --ref-rows -1 --seed 42 --warmup 5 --rounds 21 --out build/gpu-batch1-summary.csv --samples build/gpu-batch1-samples.csv"
+```
+
+Choose the CUDA architecture for your GPU. This measures synchronized single-call latency
+with resident weights and activations. It checks every output against the FP64 reference
+before timing. The library calls are cuBLAS SGEMM and cuSPARSE CSR SpMM.
+The driver appends to the CSVs, so choose fresh output paths for each run.
+
+### TriLM verification and benchmark
+
+Use a CUDA-enabled PyTorch installation with Transformers and Ninja, and make your CUDA
+compiler available for the PyTorch extension build. Run these commands on a GPU compute node.
+
+```sh
+python3 llm/verify.py
+python3 llm/benchmark.py
+```
+
+Both load the pinned 390M checkpoint by default. Set `TRILM_CHECKPOINT` to use a local
+copy. The verifier checks projection outputs and generated tokens. The benchmark reports
+projection latency and prefill and decode throughput.
+
 ## Benchmark
 
 Historical benchmark artifacts are archived at commit `203294e`. The Xeon campaign includes the tuning sweep, held-out evaluation, and machine metadata from Slurm job 4329. [Xeon results and plots](https://github.com/nicmucc/Sparse_Ternary_Matrix_Multiplication_DPHPC/blob/203294e1a2cab275396ea4d7fcf3699d14260db6/results/xeon-gold-6240/README.md) · [RTX benchmark suite](https://github.com/nicmucc/Sparse_Ternary_Matrix_Multiplication_DPHPC/blob/203294e1a2cab275396ea4d7fcf3699d14260db6/results/rtx_suite/6692/README.md)

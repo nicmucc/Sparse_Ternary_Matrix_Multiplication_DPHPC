@@ -136,9 +136,9 @@ def summarize(rows, output, versions=("v1", "v2")):
                     parts.append(f"<circle cx='{x(m)}' cy='{y(s)}' r='4' fill='{color}'><title>M={m}, k={k}: {s:.3f}×</title></circle>")
                 parts.append(f"<text x='715' y='{70 + index * 25}' fill='{color}'>k={k}</text>")
             parts.append("</svg>")
-    parts.append("<p>Kernel-event timing excludes bind/finish. End-to-end includes allocation, "
-                 "input conversion/upload, synchronized run, and output download. Sources are unchanged; "
-                 "event hooks exist only in generated build copies.</p>")
+    parts.append("<p>End-to-end timing includes buffer allocation, input upload, synchronized execution, "
+                 "and output download. Host layout conversion precedes timing. CUDA-event markers bracket "
+                 "the GPU launch in the generated build copies.</p>")
     (output / "comparison.html").write_text("\n".join(parts))
     return speedups
 

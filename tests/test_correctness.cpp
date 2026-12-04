@@ -51,8 +51,9 @@ static std::pair<int, int> check_spr_examples(Kernel& kern) {
     int pass = 0, fail = 0;
     for (const auto& example : examples) {
         const Problem& P = example.problem;
-        for (int k : {1, 3, 16}) {
+        for (int k : {1, 2, 3, 16}) {
             Params p; p.k = k;
+            if (!kern.supports(P.M, P.K, P.N, p)) continue;
             kern.prepare(P.W.data(), P.K, P.N, p);
             Bound b(&kern, P);
             bool ok = true;
