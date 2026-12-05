@@ -1,12 +1,21 @@
-"""Check the selected SPR runtime against the native packed-checkpoint loader on the same GPU."""
+"""Check the selected BitNet runtime against the native packed-checkpoint loader on the same GPU."""
 import argparse
+from unittest.mock import patch
 
 import torch
 import torch.nn.functional as F
 
-from transformers.integrations.bitnet import ActQuant
+from transformers.integrations.bitnet import ActQuant, AutoBitLinear
 
-from bitnet import RUNTIMES, SPRBitLinear, chat_inputs, load_model, use_spr
+from bitnet import RUNTIMES, projection, chat_inputs, load_model, use_spr
+
+
+def dense_rsr(layer, x):
+    """Independent dense oracle for the upstream CUDA layer's rounding order."""
+    if layer.rms_norm is not None:
+        x = layer.rms_norm(x)
+    y = F.linear(x.float(), layer.weight.float())
+    return (y * layer.weight_scale.float()).to(x.dtype)
 
 
 @torch.inference_mode()
@@ -25,14 +34,16 @@ def main():
     # Exercise each projection shape, multiple token scales, a zero row, and a ragged tile.
     for ref in (first.self_attn.q_proj, first.self_attn.k_proj,
                 first.mlp.up_proj, first.mlp.down_proj):
-        spr = SPRBitLinear(ref, args.backend, args.runtime)
+        spr = projection(ref, args.backend, args.runtime, "projection_check")
         sample = torch.randn(129, ref.in_features, device=model.device, dtype=torch.bfloat16)
         sample[0].zero_()
         sample[1] *= 0.01
         sample[-1] *= 100
         # M=1 decode (or one-token prefill), batched decode, and long prefill.
         for x in (sample[-1:].view(1, 1, -1), sample[:2].unsqueeze(1), sample):
-            if args.backend == "int8":
+            if args.runtime == "rsr":
+                torch.testing.assert_close(spr(x), dense_rsr(ref, x), rtol=0.008, atol=0.0001)
+            elif args.backend == "int8":
                 # Bound is 6912*128, so this FP32 oracle sums integer codes exactly.
                 xf = x.float()
                 scale = 127 / xf.abs().amax(-1, keepdim=True).clamp_min(1e-5)
@@ -59,9 +70,20 @@ def main():
     prompts = ("What is the capital of Switzerland?", "What is two plus three?")
     inputs = [chat_inputs(tokenizer, p, model.device) for p in prompts]
     reference = [outputs(i) for i in inputs]
+    if args.runtime == "rsr":
+        native = reference
+        with patch.object(AutoBitLinear, "forward", dense_rsr):
+            reference = [outputs(i) for i in inputs]
     use_spr(model, args.backend, args.runtime)
-    for prompt, batch, (ref_logits, ref_ids) in zip(prompts, inputs, reference, strict=True):
+    for i, (prompt, batch, (ref_logits, ref_ids)) in enumerate(zip(prompts, inputs, reference, strict=True)):
         logits, ids = outputs(batch)
+        if args.runtime == "rsr":
+            hf_logits, hf_ids = native[i]
+            hf_error = (logits - hf_logits).norm() / hf_logits.norm()
+            diff = (ids != hf_ids).nonzero().flatten().tolist()
+            print(f"RSR vs native HF: relative logit L2={hf_error.item():.5g}, "
+                  f"first differing token={diff[0] if diff else None}")
+            print("RSR vs dense upstream arithmetic:", end=" ")
         relative = ((logits - ref_logits).norm() / ref_logits.norm()).item()
         differences = (ids != ref_ids).nonzero().flatten().tolist()
         print(f"{prompt!r}  relative logit L2={relative:.5g}, "

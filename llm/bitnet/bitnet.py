@@ -1,6 +1,7 @@
-"""Run Microsoft's packed BitNet b1.58 2B4T with native BitLinear, SPR v9, or hybrid v9/v11."""
+"""Run Microsoft's packed BitNet b1.58 2B4T with native BitLinear, SPR v9/v11, or upstream CUDA RSR-core."""
 import argparse
 import os
+import sys
 from functools import cache
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from transformers.integrations.bitnet import ActQuant, AutoBitLinear
 
 MODEL = "microsoft/bitnet-b1.58-2B-4T"
 REVISION = "04c3b9ad9361b824064a1f25ea60a8be9599b127"
-RUNTIMES = ("v9", "hybrid")
+RUNTIMES = ("v9", "hybrid", "rsr")
 BACKENDS = ("fp32", "int8", "hf")
 
 
@@ -29,7 +30,7 @@ class SPRBitLinear(nn.Module):
         super().__init__()
         if backend not in ("fp32", "int8") or layer.online_quant or layer.bias is not None:
             raise ValueError("expected an offline, bias-free BitNet projection")
-        if runtime not in RUNTIMES:
+        if runtime not in ("v9", "hybrid"):
             raise ValueError(f"unknown SPR runtime: {runtime}")
         self.runtime = runtime
         self.backend = backend
@@ -77,12 +78,37 @@ class SPRBitLinear(nn.Module):
         return y.to(dtype) * self.weight_scale
 
 
+@cache
+def rsr_dependencies():
+    root = Path(__file__).resolve().parents[2] / "build" / "rsr-core"
+    if not (root / "integrations/hf/model_infer.py").is_file():
+        raise RuntimeError("Run bash llm/bitnet/setup_rsr.sh to prepare the optional RSR runtime")
+    sys.path.insert(0, str(root))
+    from integrations.hf.model_infer import RSRLinear
+    from integrations.hf.model_prep import _load_best_k_map, preprocess_layer_cuda
+    return RSRLinear, preprocess_layer_cuda, _load_best_k_map(None, "cuda")
+
+
+def projection(layer, backend, runtime, name):
+    if runtime != "rsr":
+        return SPRBitLinear(layer, backend, runtime)
+    if backend != "fp32":
+        raise ValueError("upstream CUDA RSR-core requires --backend fp32")
+    linear, preprocess, widths = rsr_dependencies()
+    k = widths[f"{layer.out_features}x{layer.in_features}"]
+    meta = dict(n_rows=layer.out_features, n_cols=layer.in_features, k=k,
+                backend="cuda", weight_scale_mode="multiply")
+    tensors = preprocess(layer.weight.detach().cpu(), k)
+    return linear(name, meta, tensors, weight_scale=layer.weight_scale,
+                  bias=layer.bias, rms_norm=layer.rms_norm)
+
+
 def use_spr(model, backend, runtime="v9"):
     if backend not in BACKENDS:
         raise ValueError(f"unknown BitNet backend: {backend}")
     if backend == "hf":
         if runtime != "v9":
-            raise ValueError("the hybrid runtime requires an SPR backend")
+            raise ValueError("--backend hf runs the native model and cannot select an alternate runtime")
         return
     layers = [name for name, layer in model.named_modules() if isinstance(layer, AutoBitLinear)]
     if len(layers) != 210:
@@ -91,7 +117,7 @@ def use_spr(model, backend, runtime="v9"):
         path, leaf = name.rsplit(".", 1)
         parent = model.get_submodule(path)
         layer = getattr(parent, leaf)
-        setattr(parent, leaf, SPRBitLinear(layer, backend, runtime).train(layer.training))
+        setattr(parent, leaf, projection(layer, backend, runtime, name).train(layer.training))
 
 
 def load_model(source=None, backend="fp32", runtime="v9"):
@@ -118,7 +144,7 @@ def main():
     parser.add_argument("prompt")
     parser.add_argument("--backend", choices=BACKENDS, default="fp32")
     parser.add_argument("--runtime", choices=RUNTIMES, default="v9",
-                        help="hybrid uses v11 for exactly one token row, v9 otherwise")
+                        help="hybrid uses v11 for one token row; rsr uses upstream CUDA GEMV for each row")
     parser.add_argument("--checkpoint", help="local copy of the packed checkpoint")
     parser.add_argument("--max-new-tokens", type=int, default=32)
     args = parser.parse_args()
