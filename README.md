@@ -133,19 +133,9 @@ with resident weights and activations. It checks every output against the FP64 r
 before timing. The library calls are cuBLAS SGEMM and cuSPARSE CSR SpMM.
 The driver appends to the CSVs, so choose fresh output paths for each run.
 
-### TriLM verification and benchmark
+### LLM inference
 
-Use a CUDA-enabled PyTorch installation with Transformers and Ninja, and make your CUDA
-compiler available for the PyTorch extension build. Run these commands on a GPU compute node.
-
-```sh
-python3 llm/verify.py
-python3 llm/benchmark.py
-```
-
-Both load the pinned 390M checkpoint by default. Set `TRILM_CHECKPOINT` to use a local
-copy. The verifier checks projection outputs and generated tokens. The benchmark reports
-projection latency and prefill and decode throughput.
+Run SPR inside TriLM 390M or BitNet 2B4T on a single CUDA GPU. The [LLM guide](llm/README.md) covers checkpoint setup, projection kernels, activation precision, generation, verification and benchmarks for both models.
 
 ## Benchmark
 

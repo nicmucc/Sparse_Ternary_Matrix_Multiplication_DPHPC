@@ -91,6 +91,7 @@ def main():
                 max_abs=max_abs,
                 rel_l2=rel_l2,
                 generated=a.numel(),
+                spr_continuation=tokenizer.decode(b.tolist(), skip_special_tokens=True),
                 first_difference=mismatch[0] if mismatch else None,
             )),
             flush=True,

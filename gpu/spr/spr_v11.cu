@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "spr/cuda_launch.cuh"
+#include "spr/v11.cuh"
 
 namespace spr {
 namespace {
@@ -15,52 +16,9 @@ void cuda_check(cudaError_t status, const char* operation) {
         throw std::runtime_error(std::string(operation) + ": " + cudaGetErrorString(status));
 }
 
-// slot with lenght and masks for patterns
-// bits in the masks refer to columns of this weight block left to right.
-struct Slot {
-    uint16_t len, pos_mask, neg_mask;
-};
-
-
-struct BlockMetadata {
-    size_t row, slot;
-    int num_slots, width;
-};
-
-// FP32 adaptation of spr_decode in llm/spr_linear.cu, using v8's host packing.
-template<int KW>
-__global__ void spr_v11_kernel(const float* X, float* Y, size_t num_blocks,
-                                  const BlockMetadata* blocks, const Slot* slots,
-                                  const uint16_t* rows) {
-    const int lane = threadIdx.x % 32;
-    const size_t b = size_t(blockIdx.x) * (blockDim.x / 32) + threadIdx.x / 32;
-    if (b >= num_blocks)
-        return;
-
-    const BlockMetadata block = blocks[b];
-    size_t row = block.row;
-    float y[KW] = {};
-    for (int d = 0; d < block.num_slots; ++d) {
-        const Slot slot = slots[block.slot + d];
-        float partial = 0.f;
-        for (int t = lane; t < slot.len; t += 32)
-            partial += X[rows[row + t]];
-        row += slot.len;
-#pragma unroll
-        for (int j = 0; j < KW; ++j) {
-            if (slot.pos_mask & (1u << j)) y[j] += partial;
-            if (slot.neg_mask & (1u << j)) y[j] -= partial;
-        }
-    }
-
-#pragma unroll
-    for (int j = 0; j < KW; ++j) {
-        for (int offset = 16; offset; offset /= 2)
-            y[j] += __shfl_down_sync(0xffffffff, y[j], offset);
-        if (lane == 0 && j < block.width)
-            Y[b * KW + j] = y[j];
-    }
-}
+using v11::BlockMetadata;
+using v11::Slot;
+using v11::spr_v11_kernel;
 
 template<class T>
 void upload(T*& device, const std::vector<T>& host, const char* name) {

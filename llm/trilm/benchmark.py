@@ -76,7 +76,8 @@ def main():
     print(
         f"# {props.name}, sm_{props.major}{props.minor}, L2={l2}, torch={torch.__version__}, "
         f"CUDA={torch.version.cuda}, transformers={transformers.__version__}, rev={REVISION}, "
-        f"job={os.getenv('SLURM_JOB_ID')}, eager SDPA, FP16, KW=4"
+        f"job={os.getenv('SLURM_JOB_ID')}, eager SDPA, FP16, "
+        f"KW={os.getenv('TRILM_WIDTH', '4')}, flipped={os.getenv('TRILM_FLIPPED', '0')}"
     )
     print(
         "# driver",
