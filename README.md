@@ -42,7 +42,8 @@ build/<profile>/          generated executables and objects (ignored by Git)
 | `tcsc.*` | the FP32 CPU kernels of the TCSC paper (88: naive ladder, merged, GroupMin/GroupMid in col- and row-major, AVX2 and AVX-512, GEMV) | `third_party/SSR-ternaryLLM-repo/ternaryLLM_CPU` |
 | `ssr.*` | SSR scalar (and a patched copy of it), AVX2 `vec_L2..L8`, `unroll8/16_v2` | `third_party/SSR-ternaryLLM-repo/SSR` |
 | `rsr.*` | RSR / RSR++ in the fp32 version the SSR paper benchmarked | `third_party/SSR-ternaryLLM-repo/SSR/SSR/original_rsr` |
-| `rsrcore.*` | RSR-core, the RSR authors' optimized kernels: ternary v3.1 / v3.3, binary v4.2 | `third_party/RSR-core-repo` |
+| `rsrcore.*` | RSR-core ternary GEMV v2.0 on CUDA, ternary v3.1 / v3.3 and binary v4.2 on CPU | `third_party/RSR-core-repo` |
+| `tcsc.merged.cuda` | Merged TCSC on CUDA (Zhu et al.), with signed-tail corrections for general sparsity | `gpu/orig/tcsc.cu` |
 | `lib.*` | dense baselines: naive loop, BLAS (Accelerate / OpenBLAS), Eigen dense / sparse | `cpu/libs.cpp` |
 
 `cpu/orig/README.md` lists every wrapped function with its ISA, threading, unrolling, weight format
@@ -92,6 +93,9 @@ make build-gpu                          # build/release/gpu/{test_correctness,te
 make test-gpu                           # both suites, all registered CUDA kernels
 make test-gpu TEST_ARGS="spr.v2.cuda"     # only v2, in both suites
 make bench-gpu BENCH_ARGS="--M 128 --K 1024 --N 1024 --s 0.5 --k 8 --kernels .cuda"
+make bench-gpu BENCH_ARGS="--M 1 --K 1024 --N 4096 --s 0.9 --k 4 --kernels =spr.v9.cuda,=rsrcore.ternary_v2_0.cuda"
+make bench-gpu BENCH_ARGS="--M 1 --K 1024 --N 4096 --s 0.9 --k 4 --kernels =tcsc.merged.cuda,=spr.v11.cuda --ref-rows -1"
+make bench-gpu BENCH_ARGS="--M 32 --K 1024 --N 4096 --s 0.9 --k 4 --kernels =tcsc.merged.cuda,=spr.v9.cuda --ref-rows -1"
 ```
 
 Override `NVCC`, `CXX`, `NVCCFLAGS` or `CUDA_ARCH` as needed; CUDA defaults to
@@ -102,6 +106,18 @@ and three runs per binding. It supplements the shared correctness suite.
 Filter with `.cuda` to select all CUDA kernels, including the cuBLAS and cuSPARSE baselines.
 To compare v2 and v4 on the D-INFK cluster, submit `sbatch bench/gpu_compare.sbatch smoke 30 v2 v4`.
 The job checks correctness before collecting CUDA-event and wall-clock timings.
+List the registered kernels with `build/release/gpu/bench_gpu --list`.
+`rsrcore.ternary_v2_0.cuda` calls the upstream FP32 GEMV once per row of X.
+The benchmark times all M launches with inputs and weights resident on the GPU.
+`tcsc.merged.cuda` uses the authors' FP32 GEMV for M=1 and one tiled SpMM launch for M>1.
+TCSC chooses its own tile dimensions. Weight packing, input layout conversion, and output
+download happen outside the timed call. The SpMM adapter pads ragged K and N to a full tile.
+Run its reference and edge tests with `make test-gpu TEST_ARGS=tcsc.merged.cuda`.
+The dedicated [GPU comparison](bench/GPU_COMPARE.md) runs correctness tests before
+timing a selected pair (default v2/v3), and produces CSV data and plots. It measures
+CUDA-event and end-to-end timings, including input transposition in `bind()`.
+For v2/v4, submit `sbatch bench/gpu_compare.sbatch smoke 30 v2 v4`, then
+`sbatch bench/gpu_compare.sbatch full 30 v2 v4` after smoke succeeds.
 
 ### Batch-1 CUDA benchmark
 

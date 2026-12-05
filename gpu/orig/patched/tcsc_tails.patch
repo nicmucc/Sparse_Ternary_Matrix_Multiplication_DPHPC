@@ -1,0 +1,86 @@
+--- ter_spmm_kernel.cuh
++++ ter_spmm_kernel.cuh
+@@ -60,7 +60,7 @@
+                 DataScalar partial_sum = 0;
+                 for (int i = col_offset_remain_start + lane_id; i < col_offset.ReadAsScalar(2); i+=32) {
+                     int common_id = __ldca(w_tiled_merged_row_indice + i);
+-                    partial_sum += X[common_id];
++                    partial_sum += X[x_offset + common_id];
+                 }
+ 
+                 sum += col_offset.ReadAsScalar(3)*partial_sum;
+@@ -132,7 +132,7 @@
+     const int tileNumK = (inners + TILE_K - 1)/TILE_K;
+     const int col = blockIdx.x * blockDim.x + threadIdx.x;
+     const int row = blockIdx.y * blockDim.y + threadIdx.y;
+-    w_col_tile_indices += col*tileNumK;
++    // The published kernel visits K tiles in order (swizzle lookup below is disabled).
+ 
+     /* todo: remove this branch */
+     if (col >= columns || row*threadVecItemM >= rows)
+@@ -243,10 +243,32 @@
+                 res[j] -= tile_X[tile_offset + row_ids.ReadAsScalar(1)] + tile_X[tile_offset + row_ids.ReadAsScalar(3)];
+             }
+         }
+-        }
+-        
++        // A single (+,-) pair can remain after the four-index vector loads.
++        if (nnz_interleaved % vectorSizeIdx) {
++            int pos = w_tiled_merged_row_indice[col_offset_remain_start - 2];
++            int neg = w_tiled_merged_row_indice[col_offset_remain_start - 1];
++#pragma unroll
++            for (int j = 0; j < TILE_M; ++j) {
++                res[j] += tile_X[j*TILE_K + pos];
++                res[j] -= tile_X[j*TILE_K + neg];
++            }
++        }
++        }
++
+         /* common part computation */
+         if constexpr (!UNIFORMED) {
++        // Pairs occupy an even number of indices. Peel up to two leftovers
++        // when their start is between short4 boundaries.
++        if (col_offset_remain_start % vectorSizeIdx) {
++            int peel = nnz_remain < 2 ? nnz_remain : 2;
++            for (int i = 0; i < peel; ++i) {
++                int id = w_tiled_merged_row_indice[col_offset_remain_start++];
++#pragma unroll
++                for (int j = 0; j < TILE_M; ++j)
++                    partial[j] += tile_X[j*TILE_K + id];
++            }
++            nnz_remain -= peel;
++        }
+         w_tiled_merged_row_indice_base = w_tiled_merged_row_indice + col_offset_remain_start;
+         w_tiled_merged_row_indice_base_vec = reinterpret_cast<const IdxVec*>(w_tiled_merged_row_indice_base);
+         for (; nnz_remain >= FRAGMENT_SIZE; nnz_remain -= FRAGMENT_SIZE) {
+@@ -291,6 +313,14 @@
+             }
+         }
+         
++        const int end = col_offset.ReadAsScalar(2);
++        for (int i = end - nnz_remain % vectorSizeIdx; i < end; ++i) {
++            int id = w_tiled_merged_row_indice[i];
++#pragma unroll
++            for (int j = 0; j < TILE_M; ++j)
++                partial[j] += tile_X[j*TILE_K + id];
++        }
++
+         /* aggregate sum of interleaved part and common part */
+ #pragma unroll
+         for (int m_id = 0; m_id < TILE_M; m_id++) {
+@@ -310,6 +340,7 @@
+ 
+ 
+ 
++#ifndef SPR_TCSC_DEVICE_KERNELS_ONLY
+ /**
+  * @brief Caller of spmm kernel
+  */
+@@ -528,4 +559,5 @@
+         result, 
+         batch_size, rows, columns, inners
+     );
+-}
+\ No newline at end of file
++}
++#endif // SPR_TCSC_DEVICE_KERNELS_ONLY
