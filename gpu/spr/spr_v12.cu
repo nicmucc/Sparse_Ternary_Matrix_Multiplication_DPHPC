@@ -31,7 +31,7 @@ struct BlockMetadata {
 };
 
 template<int KW, class Mask>
-__global__ void spr_v13_kernel(const float* X, float* Y, int M,
+__global__ void spr_v12_kernel(const float* X, float* Y, int M,
                               const BlockMetadata* blocks, const Slot<Mask>* slots,
                               const uint16_t* rows) {
     const size_t m = size_t(blockIdx.y) * blockDim.x + threadIdx.x;
@@ -89,7 +89,7 @@ constexpr int kSplitMaxM = 32; // maximum batch size for this kernel (Max value 
 constexpr int threadsPerBlock = 128; // number of threads per CUDA block
 
 template<int KW, class Mask>
-__global__ void spr_v13_split_kernel(const float* X, float* Y, int M,
+__global__ void spr_v12_split_kernel(const float* X, float* Y, int M,
                                      const BlockMetadata* blocks, const Slot<Mask>* slots,
                                      const uint16_t* rows) {
 
@@ -216,7 +216,7 @@ void upload(T*& device, const std::vector<T>& host, const char* name) {
     cuda_check(cudaMemcpy(device, host.data(), bytes, cudaMemcpyHostToDevice), name);
 }
 
-class SPRV13CUDA final : public Kernel {
+class SPRV12CUDA final : public Kernel {
     int K_ = 0, N_ = 0, k_ = 0;
     size_t output_adds_ = 0;
 
@@ -240,7 +240,7 @@ class SPRV13CUDA final : public Kernel {
 
     void check_io(const IO& io) const {
         if (io.M < 0 || io.M > 65535 * 128 || io.K != K_ || io.N != N_)
-            throw std::invalid_argument("spr.v13.cuda: IO shape differs from prepared weights");
+            throw std::invalid_argument("spr.v12.cuda: IO shape differs from prepared weights");
     }
 
     void free_metadata() noexcept {
@@ -264,7 +264,7 @@ class SPRV13CUDA final : public Kernel {
         for (const Binding& binding : bindings_)
             if (binding.host_x == io.X && binding.host_y == io.Y && binding.M == io.M)
                 return binding;
-        throw std::logic_error("spr.v13.cuda: call bind() before run() or finish()");
+        throw std::logic_error("spr.v12.cuda: call bind() before run() or finish()");
     }
 
     template<int KW>
@@ -275,22 +275,22 @@ class SPRV13CUDA final : public Kernel {
         const int threads = split ? threadsPerBlock : 128;
         const dim3 grid(blocks_.size(), split ? 1 : (size_t(binding.M) + threads - 1) / threads);
         using Mask = std::conditional_t<(KW <= 32), uint32_t, uint64_t>;
-        auto* kernel = split ? spr_v13_split_kernel<KW, Mask> : spr_v13_kernel<KW, Mask>;
+        auto* kernel = split ? spr_v12_split_kernel<KW, Mask> : spr_v12_kernel<KW, Mask>;
         kernel<<<grid, threads>>>(binding.d_x, binding.d_y, binding.M,
                                   d_blocks_, static_cast<const Slot<Mask>*>(d_slots_), d_rows_);
     }
 
 public:
-    SPRV13CUDA() = default;
-    SPRV13CUDA(const SPRV13CUDA&) = delete;
-    SPRV13CUDA& operator=(const SPRV13CUDA&) = delete;
+    SPRV12CUDA() = default;
+    SPRV12CUDA(const SPRV12CUDA&) = delete;
+    SPRV12CUDA& operator=(const SPRV12CUDA&) = delete;
 
-    ~SPRV13CUDA() override {
+    ~SPRV12CUDA() override {
         free_metadata();
         free_bindings();
     }
 
-    std::string name() const override { return "spr.v13.cuda"; }
+    std::string name() const override { return "spr.v12.cuda"; }
     bool uses_k() const override { return true; }
     Layout layout() const override { return Layout::ColMajor; }
 
@@ -302,7 +302,7 @@ public:
 
     void prepare(const int8_t* W, int K, int N, const Params& p) override {
         if (!supports(0, K, N, p))
-            throw std::invalid_argument("spr.v13.cuda: unsupported weight shape or k");
+            throw std::invalid_argument("spr.v12.cuda: unsupported weight shape or k");
 
         K_ = K;
         N_ = N;
@@ -448,10 +448,10 @@ public:
             case 32: launch<32>(binding); break;
             case 48: launch<48>(binding); break;
             case 64: launch<64>(binding); break;
-            default: throw std::logic_error("spr.v13.cuda: invalid prepared k");
+            default: throw std::logic_error("spr.v12.cuda: invalid prepared k");
         }
-        cuda_check(cudaGetLastError(), "launch spr_v13_kernel");
-        cuda_check(cudaDeviceSynchronize(), "execute spr_v13_kernel");
+        cuda_check(cudaGetLastError(), "launch spr_v12_kernel");
+        cuda_check(cudaDeviceSynchronize(), "execute spr_v12_kernel");
     }
 
     void finish(IO& io) override {
@@ -474,6 +474,6 @@ public:
     }
 };
 
-SPR_REGISTER_KERNEL("spr.v13.cuda", SPRV13CUDA);
+SPR_REGISTER_KERNEL("spr.v12.cuda", SPRV12CUDA);
 } // namespace
 } // namespace spr
