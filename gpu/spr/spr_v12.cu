@@ -82,8 +82,8 @@ __global__ void spr_v12_kernel(const float* X, float* Y, int M,
 // lane that walks every slot alone. Here the 128 threads of a CTA are spread over
 // (batch row m, slot partition).
 
-//  Small batches (M <= 32) with wide blocks (KW >= 8).
-constexpr int kWideMin = 8; // minimum SPR block width (min value of KW)
+//  Small batches (M <= 32) with blocks of width KW >= 4.
+constexpr int kWideMin = 4; // minimum SPR block width (min value of KW) for the split kernel
 constexpr int kSplitMaxM = 32; // maximum batch size for this kernel (Max value of M)
 
 constexpr int threadsPerBlock = 128; // number of threads per CUDA block
