@@ -123,7 +123,11 @@ GPU_EDGE_TEST_BIN := $(GPU_BUILD_DIR)/test_gpu_correctness
 GPU_BENCH_BIN := $(GPU_BUILD_DIR)/bench_gpu
 GPU_V8_FLIPPED_SRCS := cpu/core.cpp gpu/spr/spr_v8_flipped.cu bench/bench.cpp
 GPU_KERNEL_SRCS := $(wildcard gpu/spr/*.cu)
-GPU_COMMON_SRCS := cpu/core.cpp gpu/libs.cu $(GPU_KERNEL_SRCS)
+RSRC_GPU_KERNEL := $(GPU_BUILD_DIR)/rsr_ternary_v2_0.cuh
+TCSC_GPU_DIR := $(TP)/SSR-ternaryLLM-repo/ternaryLLM_GPU/csrc
+TCSC_GPU_KERNEL := $(GPU_BUILD_DIR)/tcsc_kernel.cuh
+GPU_COMMON_SRCS := cpu/core.cpp gpu/libs.cu $(GPU_KERNEL_SRCS) gpu/orig/rsrcore.cu gpu/orig/tcsc.cu \
+                   $(RSRC_DIR)/bit_1_58/cpu/rsr_ternary_prep_nonsquare.c
 GPU_BENCH_SRCS := $(GPU_COMMON_SRCS) bench/bench.cpp
 GPU_SRCS := $(GPU_COMMON_SRCS) tests/test_correctness.cpp
 GPU_EDGE_TEST_SRCS := $(GPU_COMMON_SRCS) tests/test_gpu_correctness.cpp
@@ -181,6 +185,19 @@ $(PEAKS_BIN): bench/peaks.cpp $(BUILD_CONFIG) $(BUILD_CHANGED)
 -include $(OBJ_DIR)/bench/v8_adapter.d $(OBJECTS:.o=.d) $(TEST_MAIN:.o=.d) $(BENCH_MAIN:.o=.d)
 
 build-gpu: $(GPU_TEST_BIN) $(GPU_EDGE_TEST_BIN) $(GPU_BENCH_BIN)
+
+# The pinned .cu contains the native kernel and launch templates in one namespace,
+# followed by a PyTorch binding. Include just that namespace in the native adapter.
+$(RSRC_GPU_KERNEL): $(RSRC_DIR)/bit_1_58/cuda/rsr_ternary_v2_0.cu Makefile
+	@mkdir -p "$(@D)"
+	sed -n '/^namespace {$$/,/^}  \/\/ namespace$$/p' "$<" > "$@"
+
+$(TCSC_GPU_KERNEL): $(TCSC_GPU_DIR)/ter_spmm_kernel.cuh gpu/orig/patched/tcsc_tails.patch
+	@mkdir -p "$(@D)"
+	patch --silent -o "$@.tmp" "$<" < gpu/orig/patched/tcsc_tails.patch && mv "$@.tmp" "$@"
+
+$(GPU_BENCH_BIN) $(GPU_TEST_BIN) $(GPU_EDGE_TEST_BIN): $(RSRC_GPU_KERNEL) $(TCSC_GPU_KERNEL) $(TCSC_GPU_DIR)/utils.cuh
+$(GPU_BENCH_BIN) $(GPU_TEST_BIN) $(GPU_EDGE_TEST_BIN): CPPFLAGS += -I$(GPU_BUILD_DIR) -I$(TCSC_GPU_DIR)
 
 .PHONY: build-v8-flipped
 build-v8-flipped: $(GPU_BUILD_DIR)/bench_v8_flipped

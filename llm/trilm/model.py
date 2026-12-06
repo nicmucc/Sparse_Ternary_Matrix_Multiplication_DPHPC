@@ -1,3 +1,4 @@
+import argparse
 import os
 from functools import cache
 from pathlib import Path
@@ -71,26 +72,48 @@ def projections(model):
                 yield f"{i}.{group}.{name}", parent, name
 
 
-def load_models():
+def checkpoint():
     source = os.getenv("TRILM_CHECKPOINT", MODEL)
     options = {"revision": REVISION} if source == MODEL else {}
+    return source, options
 
-    def load_dense():
-        return AutoModelForCausalLM.from_pretrained(
-            source,
-            torch_dtype=torch.float16,
-            attn_implementation="sdpa",
-            **options,
-        ).eval()
 
-    baseline = load_dense().cuda()
-    candidate = load_dense()
+def load_model(use_spr):
+    source, options = checkpoint()
+    model = AutoModelForCausalLM.from_pretrained(
+        source, torch_dtype=torch.float16, attn_implementation="sdpa", **options
+    ).eval()
+    if use_spr:
+        layers = list(projections(model))
+        if len(layers) != 168:
+            raise ValueError(f"Expected 168 projections, got {len(layers)}")
+        for _, parent, name in layers:
+            setattr(parent, name, SPRLinear(getattr(parent, name)))
+    return model.cuda().eval()
 
-    layers = list(projections(candidate))
-    if len(layers) != 168:
-        raise ValueError(f"Expected 168 projections, got {len(layers)}")
-    for _, parent, name in layers:
-        setattr(parent, name, SPRLinear(getattr(parent, name)))
 
-    tokenizer = AutoTokenizer.from_pretrained(source, **options)
-    return baseline, candidate.cuda().eval(), tokenizer
+def load_tokenizer():
+    source, options = checkpoint()
+    return AutoTokenizer.from_pretrained(source, **options)
+
+
+def load_models():
+    return load_model(use_spr=False), load_model(use_spr=True), load_tokenizer()
+
+
+@torch.inference_mode()
+def main():
+    parser = argparse.ArgumentParser(description="Generate a greedy TriLM continuation with SPR v8.")
+    parser.add_argument("prompt")
+    parser.add_argument("--max-new-tokens", type=int, default=32)
+    args = parser.parse_args()
+    tokenizer = load_tokenizer()
+    model = load_model(use_spr=True)
+    inputs = tokenizer(args.prompt, return_tensors="pt").to(model.device)
+    output = model.generate(**inputs, do_sample=False, use_cache=True,
+                            max_new_tokens=args.max_new_tokens, pad_token_id=tokenizer.eos_token_id)
+    print(tokenizer.decode(output[0, inputs.input_ids.size(1):], skip_special_tokens=True))
+
+
+if __name__ == "__main__":
+    main()

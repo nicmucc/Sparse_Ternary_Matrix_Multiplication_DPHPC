@@ -11,6 +11,35 @@
 
 namespace {
 
+// Nonzeros only in a later K tile expose tile-relative gather errors. Odd pair
+// counts and short signed tails exercise the boundaries of the short4 loads.
+void check_tcsc_tails(spr::Kernel& kernel) {
+    constexpr int N = 9;
+    const int positives[N] = {1, 0, 3, 1, 5, 2, 35, 1, 0};
+    const int negatives[N] = {0, 1, 1, 3, 2, 5, 32, 70, 0};
+    for (int K : {1024, 3072}) {
+        const int base = K == 1024 ? 256 : 512;
+        std::vector<int8_t> W(K * N, 0);
+        for (int c = 0; c < N; ++c) {
+            for (int i = 0; i < positives[c]; ++i) W[(base + i) * N + c] = 1;
+            for (int i = 0; i < negatives[c]; ++i) W[(base + 80 + i) * N + c] = -1;
+        }
+        kernel.prepare(W.data(), K, N, {});
+        for (int M : {1, 2, 3, 4, 8}) {
+            std::vector<float> X(M * K), Y(M * N), expected(M * N);
+            for (int m = 0; m < M; ++m)
+                for (int j = 0; j < K; ++j) X[m * K + j] = float((m + 1) * (j + 1));
+            spr::reference_gemm(X.data(), W.data(), expected.data(), M, K, N);
+            spr::IO io{M, K, N, X.data(), Y.data()};
+            kernel.bind(io);
+            kernel.run(io);
+            kernel.finish(io);
+            if (Y != expected) throw std::runtime_error("TCSC signed tail mismatch for M=" +
+                std::to_string(M) + ", K=" + std::to_string(K));
+        }
+    }
+}
+
 void check_v9_pairs(spr::Kernel& kernel) {
     constexpr int M = 129, K = 6;
     for (int k : {3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 24, 32, 48, 64}) {
@@ -84,6 +113,10 @@ int main(int argc, char** argv) {
             if (!matches) continue;
             ++selected;
             auto kernel = spr::make_kernel(name);
+            if (name == "tcsc.merged.cuda") {
+                check_tcsc_tails(*kernel);
+                std::puts("PASS tcsc.merged.cuda: later-tile gathers and signed tails for GEMV and SpMM");
+            }
             if (name == "spr.v9.cuda") {
                 check_v9_pairs(*kernel);
                 std::puts("PASS spr.v9.cuda: opposite-pattern output and operation counts");
