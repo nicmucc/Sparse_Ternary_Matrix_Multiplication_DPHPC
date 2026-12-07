@@ -20,6 +20,8 @@ constexpr std::optional<GpuSprChoice> select_gpu_spr(int M, int N, int K, double
     if (M > 0 && M <= 256 && K >= 512 && K <= 4096 && N >= 512 && N <= 6144) {
         if (p == 1.0)
             return GpuSprChoice{GpuSprVariant::v9, 16};
+        if (M >= 17 && M <= 32 && p >= 0.765 && p < 0.78)
+            return GpuSprChoice{GpuSprVariant::v9, 1};
         if (M == 1) {
             if (N * (1.0 - p) >= 4096)
                 return GpuSprChoice{GpuSprVariant::v11, 2};
