@@ -22,9 +22,26 @@ constexpr std::optional<GpuSprChoice> select_gpu_spr(int M, int N, int K, double
     if (M == 1 && min_k <= 16)
         return GpuSprChoice{GpuSprVariant::v11, min_k > 0 ? min_k : 1};
 
-    const bool prefer_split = M > 0 && M <= 32 && !(M == 32 && p >= 0.95);
+    const bool prefer_split = M > 0 && M <= 32 &&
+                              !(M > 8 && p >= 0.89) && !(M > 16 && p >= 0.78);
     const auto kernel = prefer_split ? GpuSprVariant::v12 : GpuSprVariant::v9;
-    const int preferred_k = prefer_split ? 4 : (p >= 0.95 ? 1 : 6);
+    int preferred_k = 1;
+    if (prefer_split) {
+        preferred_k = 4;
+        if (M <= 4 && p < 0.85 &&
+            (N >= 3072 || (M == 2 && N >= 2304 && K >= 1536))) {
+            preferred_k = N % 32 == 0 ? 32 : 24;
+        } else if (K >= 1536 && N >= 768 && (N >= 1536 || (M <= 4 && p < 0.75))) {
+            preferred_k = N >= 1536 && N < 3072 ? 6 : 5;
+        }
+    } else if (M > 32 && p < 0.92) {
+        if (K < 1536)
+            preferred_k = M <= 96 || N < 1536 ? 3 : 4;
+        else if (N < 1536)
+            preferred_k = N < 768 || M <= 96 || p >= 0.75 ? 3 : 5;
+        else
+            preferred_k = 6;
+    }
     const int k = min_k > preferred_k ? min_k : preferred_k;
     if (k <= 16) return GpuSprChoice{kernel, k};
     if (k <= 24) return GpuSprChoice{kernel, 24};
