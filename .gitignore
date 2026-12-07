@@ -18,3 +18,7 @@ __pycache__/
 
 # macOS files
 .DS_Store
+
+# Ignore bench/ and results/ on branch main
+bench/
+results/

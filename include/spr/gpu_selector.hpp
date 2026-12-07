@@ -17,6 +17,60 @@ constexpr std::optional<GpuSprChoice> select_gpu_spr(int M, int N, int K, double
         K < 0 || K > 65535 || !(p >= 0.0 && p <= 1.0))
         return std::nullopt;
 
+    if (M > 0 && M <= 256 && K >= 512 && K <= 4096 && N >= 512 && N <= 6144) {
+        if (p == 1.0)
+            return GpuSprChoice{GpuSprVariant::v9, 16};
+        if (M == 1) {
+            if (N * (1.0 - p) >= 4096)
+                return GpuSprChoice{GpuSprVariant::v11, 2};
+        }
+        if (M >= 2 && M <= 8) {
+            if (N * (1.0 - p) >= 4096)
+                return GpuSprChoice{GpuSprVariant::v12, 32};
+        }
+        if (M >= 9 && M <= 32) {
+            if (K * (1.0 - p) >= 2048) {
+                if (p < 0.3)
+                    return GpuSprChoice{GpuSprVariant::v12, 5};
+            }
+        }
+        if (M >= 33 && M <= 96) {
+            if (N * (1.0 - p) < 1024) {
+                if (p < 0.75) {
+                    if (N < 1536)
+                        return GpuSprChoice{GpuSprVariant::v9, 4};
+                } else {
+                    if (N * (1.0 - p) < 512) {
+                        return GpuSprChoice{GpuSprVariant::v9, 1};
+                    } else {
+                        return GpuSprChoice{GpuSprVariant::v9, 3};
+                    }
+                }
+            } else {
+                if (K * (1.0 - p) < 512) {
+                    return GpuSprChoice{GpuSprVariant::v9, 3};
+                } else {
+                    return GpuSprChoice{GpuSprVariant::v9, 4};
+                }
+            }
+        }
+        if (M >= 97) {
+            if (K < 2560) {
+                if (K * (1.0 - p) < 768) {
+                    if (K >= 1536)
+                        return GpuSprChoice{GpuSprVariant::v9, 4};
+                } else {
+                    return GpuSprChoice{GpuSprVariant::v9, 5};
+                }
+            } else {
+                if (M >= 225) {
+                    if (N < 1536)
+                        return GpuSprChoice{GpuSprVariant::v9, 6};
+                }
+            }
+        }
+    }
+
     // Kernels support at most 65535 output blocks.
     const int min_k = (N + 65534) / 65535;
     if (M == 1 && min_k <= 16)
@@ -35,7 +89,16 @@ constexpr std::optional<GpuSprChoice> select_gpu_spr(int M, int N, int K, double
             preferred_k = N >= 1536 && N < 3072 ? 6 : 5;
         }
     } else if (M > 32 && p < 0.92) {
-        if (K < 1536)
+        if (M <= 96 && K >= 1280 && K <= 2048 && N >= 1536 && N <= 4096) {
+            if (p >= 0.80 || (M <= 64 && N <= 2304 && p >= 0.68))
+                preferred_k = 1;
+            else if (N <= 1856)
+                preferred_k = 5;
+            else if (N <= 2304)
+                preferred_k = M <= 64 ? 2 : 3;
+            else
+                preferred_k = M <= 64 ? 3 : 4;
+        } else if (K < 1536)
             preferred_k = M <= 96 || N < 1536 ? 3 : 4;
         else if (N < 1536)
             preferred_k = N < 768 || M <= 96 || p >= 0.75 ? 3 : 5;
