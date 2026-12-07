@@ -8,6 +8,7 @@
 //
 //   --kernels takes substrings ("tcsc.", "GroupMin_32x", ...) or exact names prefixed with '='
 //   ("=tcsc.GEMM_CPU_FP32_colMajor_TCSC_Naive_oneFor"). Default: all.
+//   On GPU, --kernels auto selects one SPR kernel and width per problem. Omit --k.
 //   A pattern can carry its own k list, which then replaces --k for it: "=rsr.rsr_pp_inference@6",
 //   "spr.@4/6/8".
 //   --verify PATTERNS   which kernels to check against the reference before timing (same pattern
@@ -32,6 +33,7 @@
 #include <memory>
 #include <sstream>
 
+#include "spr/gpu_selector.hpp"
 #include "spr/harness.hpp"
 
 #ifdef SPR_BENCH_CPU
@@ -147,6 +149,7 @@ int main(int argc, char** argv) {
     int M = 256, K = 1024, N = 4096, threads = 1, rounds = 21, warmup = 3, prep_rounds = 1;
     std::string kernels, s_list = "0.5", k_list = "4", tag = "run", out = "bench_cpu.csv", verify = "";
     std::string sparsity_pattern = "iid", datasets, samples_path;
+    bool supplied_k = false;
     int ref_rows = 16;
     double budget_ms = 0;
     uint64_t seed = 42;
@@ -159,7 +162,7 @@ int main(int argc, char** argv) {
         else if (a == "--case-dir") case_dir = v;
         else if (a == "--sparsity-pattern") sparsity_pattern = v;
         else if (a == "--dataset") datasets = v;
-        else if (a == "--k") k_list = v;
+        else if (a == "--k") { k_list = v; supplied_k = true; }
         else if (a == "--kernels") kernels = v;
         else if (a == "--threads") threads = std::stoi(v);
         else if (a == "--rounds") rounds = std::stoi(v);
@@ -185,6 +188,16 @@ int main(int argc, char** argv) {
     }
 
     // (kernel name, its k list): the first matching pattern decides the k list
+    const bool automatic = kernels == "auto";
+    if (automatic && supplied_k) {
+        std::fprintf(stderr, "--kernels auto selects its own width; omit --k\n");
+        return 2;
+    }
+    const std::map<GpuSprVariant, std::string> gpu_names = {
+        {GpuSprVariant::v9, "spr.v9.cuda"},
+        {GpuSprVariant::v11, "spr.v11.cuda"},
+        {GpuSprVariant::v12, "spr.v12.cuda"}
+    };
     std::vector<int> ks_default;
     for (auto& x : split(k_list)) ks_default.push_back(std::stoi(x));
     std::vector<std::pair<std::string, std::vector<int>>> configs;
@@ -217,10 +230,13 @@ int main(int argc, char** argv) {
     auto check = [&](const std::string& n) {
         if (pats_v.empty()) return true;
         if (verify == "none") return false;
-        for (auto& p : pats_v) if (matches(n, p)) return true;
+        for (auto& p : pats_v)
+            if (matches(n, p) || (automatic && (p == "auto" || p == "=auto"))) return true;
         return false;
     };
     bool any_check = false;
+    if (automatic)
+        for (const auto& candidate : gpu_names) any_check = any_check || check(candidate.second);
     for (auto& c : configs) any_check = any_check || check(c.first);
     set_threads(threads);
 
@@ -249,6 +265,21 @@ int main(int argc, char** argv) {
                   : datasets.empty() ? make_problem(M, K, N, s = std::stod(c), seed, any_check ? ref_rows : 0, sparsity_pattern)
                                      : load_dataset(c, any_check ? ref_rows : 0, &s);
         M = P.M; K = P.K; N = P.N;
+        if (automatic) {
+            s = P.W.empty() ? 0.0 : double(std::count(P.W.begin(), P.W.end(), 0)) / P.W.size();
+            const auto choice = select_gpu_spr(M, N, K, s);
+            if (!choice) {
+                std::fprintf(stderr, "no GPU SPR choice for M=%d N=%d K=%d p=%.8g\n", M, N, K, s);
+                return 2;
+            }
+            const auto& name = gpu_names.at(choice->kernel);
+            if (!registry().count(name)) {
+                std::fprintf(stderr, "--kernels auto selected %s, which is absent from this build\n",
+                             name.c_str());
+                return 2;
+            }
+            configs = {{name, {choice->k}}};
+        }
 
         // ---- build + verify every configuration
         std::vector<Entry> E;

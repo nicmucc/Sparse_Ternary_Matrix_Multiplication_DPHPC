@@ -7,9 +7,50 @@
 #include <random>
 #include <stdexcept>
 
+#include "spr/gpu_selector.hpp"
 #include "spr/kernel.hpp"
 
 namespace {
+
+void check_gpu_selector() {
+    using spr::GpuSprVariant;
+    using spr::select_gpu_spr;
+
+    constexpr auto wide = select_gpu_spr(2, 65536, 17, 0.99);
+    static_assert(wide.has_value() && wide->k >= 2);
+    static_assert(!select_gpu_spr(2, 17, 65536, 0.99));
+    static_assert(!select_gpu_spr(1, 65535 * 64 + 1, 1, 0.5));
+    static_assert(!select_gpu_spr(65535 * 128 + 1, 1, 1, 0.5));
+    static_assert(!select_gpu_spr(1, 1, 1, -0.01));
+    static_assert(!select_gpu_spr(1, 1, 1, 1.01));
+
+    const std::map<GpuSprVariant, const char*> names = {
+        {GpuSprVariant::v9, "spr.v9.cuda"},
+        {GpuSprVariant::v11, "spr.v11.cuda"},
+        {GpuSprVariant::v12, "spr.v12.cuda"}
+    };
+    struct Case { int M, N, K; double p; };
+    const Case cases[] = {
+        {1, 4096, 1024, 0.53}, {2, 1024, 4096, 0.99},
+        {31, 713, 127, 0.0}, {32, 713, 127, 0.99}, {33, 127, 713, 1.0},
+        {2, 65536, 17, 0.99}, {1, 65535 * 16 + 1, 17, 0.5},
+        {65535 * 128, 65535 * 64, 65535, 0.5}, {0, 0, 0, 0.0}
+    };
+    for (const auto& c : cases) {
+        const auto choice = select_gpu_spr(c.M, c.N, c.K, c.p);
+        if (!choice || (choice->kernel == GpuSprVariant::v11 && c.M != 1))
+            throw std::runtime_error("selector failed batch eligibility for M=" +
+                                     std::to_string(c.M));
+        auto kernel = spr::make_kernel(names.at(choice->kernel));
+        spr::Params params;
+        params.k = choice->k;
+        if (!kernel->supports(c.M, c.K, c.N, params))
+            throw std::runtime_error(kernel->name() + " rejected selected width " +
+                                     std::to_string(choice->k));
+        if (c.N == 65536 && (choice->kernel != wide->kernel || choice->k != wide->k))
+            throw std::runtime_error("runtime and constexpr selector results differ");
+    }
+}
 
 // Nonzeros only in a later K tile expose tile-relative gather errors. Odd pair
 // counts and short signed tails exercise the boundaries of the short4 loads.
@@ -106,6 +147,11 @@ void check_v9_pairs(spr::Kernel& kernel) {
 int main(int argc, char** argv) {
     try {
         int selected = 0;
+        if (argc == 1 || std::find(argv + 1, argv + argc, std::string("auto")) != argv + argc) {
+            check_gpu_selector();
+            ++selected;
+            std::puts("PASS auto: GPU SPR selector eligibility and constexpr agreement");
+        }
         for (const auto& name : spr::kernel_names()) {
             bool matches = argc == 1;
             for (int arg = 1; arg < argc; ++arg)
