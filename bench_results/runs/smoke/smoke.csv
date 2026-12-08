@@ -1,0 +1,21 @@
+tag,machine,compiler,threads,M,K,N,sparsity,kernel,param,median_ms,min_ms,rounds,prep_ms,bytes,bits_per_weight,max_err,ok,adds_per_row
+run,studgpu-node01.inf.ethz.ch,gcc 13.3.0,1,1,2560,640,0.500057,spr.v11.cuda,k=1,0.0109844,0.0109844,1,376.737,1661252,8.11158,9.53674e-06,1,0
+run,studgpu-node01.inf.ethz.ch,gcc 13.3.0,1,1,2560,640,0.5,lib.cublas.cuda,-,0.0316944,0.0316944,1,271.081,6553600,32,1.14441e-05,1,0
+run,studgpu-node01.inf.ethz.ch,gcc 13.3.0,1,1,2560,640,0.5,lib.cusparse.cuda,-,0.0309086,0.0309086,1,49.7731,6555412,32.0088,7.62939e-06,1,0
+run,studgpu-node01.inf.ethz.ch,gcc 13.3.0,1,1,2560,640,0.5,rsrcore.ternary_v2_0.cuda,k=2,0.0116768,0.0116768,1,11.8729,1661440,8.1125,7.62939e-06,1,0
+run,studgpu-node01.inf.ethz.ch,gcc 13.3.0,1,1,2560,640,0.5,tcsc.merged.cuda,-,0.0122843,0.0122843,1,13.8853,1729808,8.44633,7.62939e-06,1,0
+run,studgpu-node01.inf.ethz.ch,gcc 13.3.0,1,16,1024,1024,0.799781,spr.v12.cuda,k=4,0.0271769,0.0271769,1,245.9,474926,3.6234,4.76837e-06,1,184759
+run,studgpu-node01.inf.ethz.ch,gcc 13.3.0,1,16,1024,1024,0.8,lib.cublas.cuda,-,0.0285721,0.0285721,1,262.3,4194304,32,5.72205e-06,1,0
+run,studgpu-node01.inf.ethz.ch,gcc 13.3.0,1,16,1024,1024,0.8,lib.cusparse.cuda,-,0.0441942,0.0441942,1,10.1646,1683660,12.8453,3.8147e-06,1,0
+run,studgpu-node01.inf.ethz.ch,gcc 13.3.0,1,16,1024,1024,0.8,rsrcore.ternary_v2_0.cuda,k=2,0.0719662,0.0719662,1,7.41001,1085440,8.28125,3.8147e-06,1,0
+run,studgpu-node01.inf.ethz.ch,gcc 13.3.0,1,16,1024,1024,0.8,tcsc.merged.cuda,-,0.0372124,0.0372124,1,5.51735,497736,3.79742,1.52588e-05,1,0
+run,studgpu-node01.inf.ethz.ch,gcc 13.3.0,1,128,1024,1024,0.899652,spr.v9.cuda,k=3,0.0334978,0.0334978,1,246.453,238670,1.82091,3.8147e-06,1,103835
+run,studgpu-node01.inf.ethz.ch,gcc 13.3.0,1,128,1024,1024,0.9,lib.cublas.cuda,-,0.045783,0.045783,1,262.684,4194304,32,2.14577e-06,1,0
+run,studgpu-node01.inf.ethz.ch,gcc 13.3.0,1,128,1024,1024,0.9,lib.cusparse.cuda,-,0.0438223,0.0438223,1,9.40635,845884,6.45358,2.14577e-06,1,0
+run,studgpu-node01.inf.ethz.ch,gcc 13.3.0,1,128,1024,1024,0.9,rsrcore.ternary_v2_0.cuda,k=2,0.493208,0.493208,1,6.84597,1084256,8.27222,1.90735e-06,1,0
+run,studgpu-node01.inf.ethz.ch,gcc 13.3.0,1,128,1024,1024,0.9,tcsc.merged.cuda,-,0.0451984,0.0451984,1,4.19784,288248,2.19916,7.62939e-06,1,0
+run,studgpu-node01.inf.ethz.ch,gcc 13.3.0,1,4096,4096,14336,0.499948,spr.v9.cuda,k=6,82.042,82.042,1,1474.82,29587294,4.03095,7.62939e-05,1,1.37901e+07
+run,studgpu-node01.inf.ethz.ch,gcc 13.3.0,1,4096,4096,14336,0.5,lib.cublas.cuda,-,26.0475,26.0475,1,448.252,234881024,32,0.000190735,1,0
+run,studgpu-node01.inf.ethz.ch,gcc 13.3.0,1,4096,4096,14336,0.5,lib.cusparse.cuda,-,219.738,219.738,1,1302.29,234963004,32.0112,4.57764e-05,1,0
+run,studgpu-node01.inf.ethz.ch,gcc 13.3.0,1,4096,4096,14336,0.5,rsrcore.ternary_v2_0.cuda,k=2,476.483,476.483,1,510.707,59236352,8.07031,1.52588e-05,1,0
+run,studgpu-node01.inf.ethz.ch,gcc 13.3.0,1,4096,4096,14336,0.5,tcsc.merged.cuda,-,231.913,231.913,1,738.734,60906448,8.29785,0.000175476,1,0

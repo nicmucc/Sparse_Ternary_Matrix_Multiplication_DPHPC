@@ -1,0 +1,24 @@
+make: Entering directory '/home/nmucciaccio/Sparse_Ternary_Matrix_Multiplication_DPHPC/build/synthetic-dispatch-30a16b9ce2a32808a42c0f0d7c38aada3e4daa9d/source'
+make: '/home/nmucciaccio/Sparse_Ternary_Matrix_Multiplication_DPHPC/build/synthetic-dispatch-30a16b9ce2a32808a42c0f0d7c38aada3e4daa9d/bin/gpu/bench_gpu' is up to date.
+make: Leaving directory '/home/nmucciaccio/Sparse_Ternary_Matrix_Multiplication_DPHPC/build/synthetic-dispatch-30a16b9ce2a32808a42c0f0d7c38aada3e4daa9d/source'
+s=0.50 spr.v11.cuda                                                           k=1        0.011 ms  prep     376.7 ms 
+s=0.50 lib.cublas.cuda                                                                   0.032 ms  prep     271.1 ms 
+s=0.50 lib.cusparse.cuda                                                                 0.031 ms  prep      49.8 ms 
+s=0.50 rsrcore.ternary_v2_0.cuda                                              k=2        0.012 ms  prep      11.9 ms 
+s=0.50 tcsc.merged.cuda                                                                  0.012 ms  prep      13.9 ms 
+s=0.80 spr.v12.cuda                                                           k=4        0.027 ms  prep     245.9 ms 
+s=0.80 lib.cublas.cuda                                                                   0.029 ms  prep     262.3 ms 
+s=0.80 lib.cusparse.cuda                                                                 0.044 ms  prep      10.2 ms 
+s=0.80 rsrcore.ternary_v2_0.cuda                                              k=2        0.072 ms  prep       7.4 ms 
+s=0.80 tcsc.merged.cuda                                                                  0.037 ms  prep       5.5 ms 
+s=0.90 spr.v9.cuda                                                            k=3        0.033 ms  prep     246.5 ms 
+s=0.90 lib.cublas.cuda                                                                   0.046 ms  prep     262.7 ms 
+s=0.90 lib.cusparse.cuda                                                                 0.044 ms  prep       9.4 ms 
+s=0.90 rsrcore.ternary_v2_0.cuda                                              k=2        0.493 ms  prep       6.8 ms 
+s=0.90 tcsc.merged.cuda                                                                  0.045 ms  prep       4.2 ms 
+s=0.50 spr.v9.cuda                                                            k=6       82.042 ms  prep    1474.8 ms 
+s=0.50 lib.cublas.cuda                                                                  26.047 ms  prep     448.3 ms 
+s=0.50 lib.cusparse.cuda                                                               219.738 ms  prep    1302.3 ms 
+s=0.50 rsrcore.ternary_v2_0.cuda                                              k=2      476.483 ms  prep     510.7 ms 
+s=0.50 tcsc.merged.cuda                                                                231.913 ms  prep     738.7 ms 
+All 20 smoke measurements passed.
