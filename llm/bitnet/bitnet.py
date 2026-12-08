@@ -46,7 +46,7 @@ class SPRBitLinear(nn.Module):
         op = extension()
         hybrid = runtime == "hybrid"
         buffers = op.pack(signs.t().contiguous().cpu(), hybrid)
-        names = ("blocks", "slots", "rows") + (("vm_blocks", "vm_slots") if hybrid else ())
+        names = ("blocks", "slots", "rows") + (("vm_blocks", "vm_slots", "vm_rows") if hybrid else ())
         for name, buf in zip(names, buffers, strict=True):
             self.register_buffer(name, buf.to(w.device))
         self.linear = op.linear
@@ -54,7 +54,7 @@ class SPRBitLinear(nn.Module):
 
     def product(self, values):
         if self.runtime == "hybrid" and values.numel() == self.in_features:
-            return self.gemv(values, self.vm_blocks, self.vm_slots, self.rows,
+            return self.gemv(values, self.vm_blocks, self.vm_slots, self.vm_rows,
                              self.in_features, self.out_features)
         return self.linear(values, self.blocks, self.slots, self.rows,
                            self.in_features, self.out_features)

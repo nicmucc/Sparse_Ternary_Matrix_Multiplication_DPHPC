@@ -10,6 +10,8 @@
 
 namespace {
 constexpr int width = 4;
+// The GPU dispatcher selects v11 with k=1 for every one-row BitNet projection.
+constexpr int gemv_width = 1;
 using Block = spr::v9::BlockMetadata;
 using Slot = spr::v9::Slot<uint32_t>;
 
@@ -31,8 +33,12 @@ std::vector<at::Tensor> pack(const at::Tensor& w, bool hybrid) {
     spr::v9::pack<uint64_t>(w.data_ptr<int8_t>(), K, N, width, blocks, slots, rows);
     std::vector<at::Tensor> buffers{to_bytes(blocks), to_bytes(slots), to_bytes(rows)};
     if (hybrid) {
-        // v9 stores P's rows immediately before -P's. v11 can use that SAME row
-        // array by reading the two orientations as separate signed slots.
+        blocks.clear();
+        slots.clear();
+        rows.clear();
+        spr::v9::pack<uint64_t>(w.data_ptr<int8_t>(), K, N, gemv_width, blocks, slots, rows);
+        // v9 stores P's rows immediately before -P's. v11 reads the two
+        // orientations as separate signed slots over the same row array.
         std::vector<spr::v11::BlockMetadata> vm_blocks;
         std::vector<spr::v11::Slot> vm_slots;
         for (const auto& b : blocks) {
@@ -48,6 +54,7 @@ std::vector<at::Tensor> pack(const at::Tensor& w, bool hybrid) {
         }
         buffers.push_back(to_bytes(vm_blocks));
         buffers.push_back(to_bytes(vm_slots));
+        buffers.push_back(to_bytes(rows));
     }
     return buffers;
 }
@@ -93,12 +100,12 @@ at::Tensor linear(const at::Tensor& x, const at::Tensor& blocks, const at::Tenso
 at::Tensor gemv(const at::Tensor& x, const at::Tensor& blocks, const at::Tensor& slots,
                 const at::Tensor& rows, int64_t K, int64_t N) {
     TORCH_CHECK(x.is_cuda() && x.dim() >= 1 && K > 0 && K <= 65535 &&
-                x.size(-1) == K && x.numel() == K && N > 0 && N <= 65535 * width,
+                x.size(-1) == K && x.numel() == K && N > 0 && N <= 65535 * gemv_width,
                 "v11 requires one token row");
     for (const auto* buf : {&blocks, &slots, &rows})
         TORCH_CHECK(buf->device() == x.device() && buf->scalar_type() == at::kByte &&
                     buf->is_contiguous(), "invalid packed v11 metadata");
-    const int groups = (N + width - 1) / width;
+    const int groups = (N + gemv_width - 1) / gemv_width;
     TORCH_CHECK(blocks.numel() == groups * sizeof(spr::v11::BlockMetadata),
                 "invalid v11 block count");
     const bool integer = x.scalar_type() == at::kChar;
@@ -115,10 +122,10 @@ at::Tensor gemv(const at::Tensor& x, const at::Tensor& blocks, const at::Tensor&
     constexpr int threads = 128;
     const int grid = (groups + threads / 32 - 1) / (threads / 32);
     if (integer)
-        spr::v11::spr_v11_kernel<width><<<grid, threads, 0, stream>>>(
+        spr::v11::spr_v11_kernel<gemv_width><<<grid, threads, 0, stream>>>(
             input.data_ptr<int8_t>(), out.data_ptr<int32_t>(), groups, b, s, r);
     else
-        spr::v11::spr_v11_kernel<width><<<grid, threads, 0, stream>>>(
+        spr::v11::spr_v11_kernel<gemv_width><<<grid, threads, 0, stream>>>(
             input.data_ptr<float>(), out.data_ptr<float>(), groups, b, s, r);
     C10_CUDA_KERNEL_LAUNCH_CHECK();
     return out;
