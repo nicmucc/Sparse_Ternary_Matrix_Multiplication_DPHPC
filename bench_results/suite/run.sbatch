@@ -34,8 +34,12 @@ fi
     g++ --version
     lscpu
 } > "$out/metadata/hardware-$SLURM_JOB_ID.txt"
+kernels=(gpu/spr/spr_v9.cu gpu/spr/spr_v11.cu gpu/spr/spr_v12.cu)
+if [[ -f "$build/source/gpu/spr/spr_v13.cu" ]]; then
+    kernels+=(gpu/spr/spr_v13.cu)
+fi
 make -C "$build/source" BUILD_DIR="$build/bin" CUDA_ARCH="$arch" \
-    GPU_KERNEL_SRCS="gpu/spr/spr_v9.cu gpu/spr/spr_v11.cu gpu/spr/spr_v12.cu" \
+    GPU_KERNEL_SRCS="${kernels[*]}" \
     "$build/bin/gpu/bench_gpu"
 bin="$build/bin/gpu/bench_gpu"
 sha256sum "$bin" > "$out/metadata/binary-$SLURM_JOB_ID.sha256"
@@ -54,7 +58,12 @@ assert len(rows)==20 and all(r['ok']=='1' and float(r['max_err'])>=0 and float(r
 print("All 20 smoke measurements passed.")
 PY
 else
-    g++ -std=c++17 -O3 -I"$build/source/include" "$suite/choices.cpp" -o "$build/bin/gpu/choices"
-    cp "$suite"/{choices.cpp,sweep.py,run.sbatch} "$out/metadata/"
+    planner="$build/source/$suite/choices.cpp"
+    if [[ ! -f "$planner" ]]; then
+        # The original study predates the addition of its planner to the source tree.
+        planner="bench_results/runs/rtx5060ti-synthetic-30a16b9/metadata/choices.cpp"
+    fi
+    g++ -std=c++17 -O3 -I"$build/source/include" "$planner" -o "$build/bin/gpu/choices"
+    cp "$planner" "$suite"/{sweep.py,run.sbatch} "$out/metadata/"
     python3 -u "$out/metadata/sweep.py" "$bin" "$out"
 fi

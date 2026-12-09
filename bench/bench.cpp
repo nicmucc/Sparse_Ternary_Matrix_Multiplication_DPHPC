@@ -193,11 +193,6 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "--kernels auto selects its own width; omit --k\n");
         return 2;
     }
-    const std::map<GpuSprVariant, std::string> gpu_names = {
-        {GpuSprVariant::v9, "spr.v9.cuda"},
-        {GpuSprVariant::v11, "spr.v11.cuda"},
-        {GpuSprVariant::v12, "spr.v12.cuda"}
-    };
     std::vector<int> ks_default;
     for (auto& x : split(k_list)) ks_default.push_back(std::stoi(x));
     std::vector<std::pair<std::string, std::vector<int>>> configs;
@@ -236,7 +231,8 @@ int main(int argc, char** argv) {
     };
     bool any_check = false;
     if (automatic)
-        for (const auto& candidate : gpu_names) any_check = any_check || check(candidate.second);
+        for (auto kernel : {GpuSprVariant::v9, GpuSprVariant::v11, GpuSprVariant::v12, GpuSprVariant::v13})
+            any_check = any_check || check(gpu_spr_kernel_name(kernel));
     for (auto& c : configs) any_check = any_check || check(c.first);
     set_threads(threads);
 
@@ -267,12 +263,19 @@ int main(int argc, char** argv) {
         M = P.M; K = P.K; N = P.N;
         if (automatic) {
             s = P.W.empty() ? 0.0 : double(std::count(P.W.begin(), P.W.end(), 0)) / P.W.size();
-            const auto choice = select_gpu_spr(M, N, K, s);
+            auto choice = select_gpu_spr(M, N, K, s);
             if (!choice) {
                 std::fprintf(stderr, "no GPU SPR choice for M=%d N=%d K=%d p=%.8g\n", M, N, K, s);
                 return 2;
             }
-            const auto& name = gpu_names.at(choice->kernel);
+            if (choice->kernel == GpuSprVariant::v13) {
+                const auto entry = registry().find(gpu_spr_kernel_name(choice->kernel));
+                Params params;
+                params.k = choice->k;
+                if (entry == registry().end() || !entry->second()->supports(M, K, N, params))
+                    choice = select_gpu_spr_incumbent(M, N, K, s);
+            }
+            const std::string name = gpu_spr_kernel_name(choice->kernel);
             if (!registry().count(name)) {
                 std::fprintf(stderr, "--kernels auto selected %s, which is absent from this build\n",
                              name.c_str());

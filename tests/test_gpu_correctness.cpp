@@ -24,11 +24,20 @@ void check_gpu_selector() {
     static_assert(!select_gpu_spr(1, 1, 1, -0.01));
     static_assert(!select_gpu_spr(1, 1, 1, 1.01));
 
-    const std::map<GpuSprVariant, const char*> names = {
-        {GpuSprVariant::v9, "spr.v9.cuda"},
-        {GpuSprVariant::v11, "spr.v11.cuda"},
-        {GpuSprVariant::v12, "spr.v12.cuda"}
-    };
+    static_assert(select_gpu_spr(32, 4096, 1024, 0.5)->kernel != GpuSprVariant::v13);
+    constexpr auto moderate = select_gpu_spr(33, 713, 127, 0.5);
+    static_assert(moderate->kernel == GpuSprVariant::v13 && moderate->k == 1);
+    constexpr auto sparse = select_gpu_spr(4096, 14336, 4096, 0.96);
+    static_assert(sparse->kernel == GpuSprVariant::v13 && sparse->k == 6);
+    static_assert(select_gpu_spr(4096, 14336, 4096, 0.96001)->kernel == GpuSprVariant::v9);
+    static_assert(select_gpu_spr(33, 713, 127, 0.0)->k == 3);
+    static_assert(select_gpu_spr(33, 713, 127, 0.75)->k == 2);
+    static_assert(select_gpu_spr(33, 65535 * 3 + 1, 127, 0.5)->kernel != GpuSprVariant::v13);
+    static_assert(select_gpu_spr(128, 2560, 1024, 0.50)->k == 3);
+    static_assert(select_gpu_spr(129, 2560, 1024, 0.50)->k == 2);
+    static_assert(select_gpu_spr(4096, 14336, 4096, 0.50)->k == 3);
+    static_assert(select_gpu_spr(512, 4096, 4096, 0.9249)->k == 4);
+    static_assert(select_gpu_spr(512, 4096, 4096, 0.925)->k == 6);
     struct Case { int M, N, K; double p; };
     const Case cases[] = {
         {1, 4096, 1024, 0.53}, {2, 1024, 4096, 0.99},
@@ -41,7 +50,7 @@ void check_gpu_selector() {
         if (!choice || (choice->kernel == GpuSprVariant::v11 && c.M != 1))
             throw std::runtime_error("selector failed batch eligibility for M=" +
                                      std::to_string(c.M));
-        auto kernel = spr::make_kernel(names.at(choice->kernel));
+        auto kernel = spr::make_kernel(spr::gpu_spr_kernel_name(choice->kernel));
         spr::Params params;
         params.k = choice->k;
         if (!kernel->supports(c.M, c.K, c.N, params))

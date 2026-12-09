@@ -15,9 +15,7 @@ int main(int argc, char** argv) {
         const int M = std::stoi(argv[i]);
         const auto route = spr::select_gpu_spr(M, N, K, p);
         if (!route) return 1;
-        const char* name = route->kernel == spr::GpuSprVariant::v9 ? "spr.v9.cuda" :
-                           route->kernel == spr::GpuSprVariant::v11 ? "spr.v11.cuda" : "spr.v12.cuda";
         std::cout << M << ',' << zeros << ',' << std::setprecision(17) << p << ','
-                  << name << ',' << route->k << '\n';
+                  << spr::gpu_spr_kernel_name(route->kernel) << ',' << route->k << '\n';
     }
 }

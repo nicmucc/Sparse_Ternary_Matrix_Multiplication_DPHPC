@@ -1,10 +1,21 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
 
 namespace spr {
 
-enum class GpuSprVariant { v9, v11, v12 };
+enum class GpuSprVariant { v9, v11, v12, v13 };
+
+constexpr const char* gpu_spr_kernel_name(GpuSprVariant kernel) {
+    switch (kernel) {
+        case GpuSprVariant::v9:  return "spr.v9.cuda";
+        case GpuSprVariant::v11: return "spr.v11.cuda";
+        case GpuSprVariant::v12: return "spr.v12.cuda";
+        case GpuSprVariant::v13: return "spr.v13.cuda";
+    }
+    return nullptr;
+}
 
 struct GpuSprChoice {
     GpuSprVariant kernel;
@@ -12,7 +23,7 @@ struct GpuSprChoice {
 };
 
 // X[M,K] * W[K,N]. p is the fraction of zero entries in W.
-constexpr std::optional<GpuSprChoice> select_gpu_spr(int M, int N, int K, double p) {
+constexpr std::optional<GpuSprChoice> select_gpu_spr_incumbent(int M, int N, int K, double p) {
     if (M < 0 || M > 65535 * 128 || N < 0 || N > 65535 * 64 ||
         K < 0 || K > 65535 || !(p >= 0.0 && p <= 1.0))
         return std::nullopt;
@@ -113,6 +124,32 @@ constexpr std::optional<GpuSprChoice> select_gpu_spr(int M, int N, int K, double
     if (k <= 32) return GpuSprChoice{kernel, 32};
     if (k <= 48) return GpuSprChoice{kernel, 48};
     return GpuSprChoice{kernel, 64};
+}
+
+// Width sweep on resident FP32 inputs: each v13 tile covers 128 rows of X.
+// N times the tile count measures available output work before grouping columns by k.
+constexpr int select_v13_width(int M, int N, double p) {
+    const auto tile_columns = ((std::int64_t{M} + 127) / 128) * N;
+    if (p == 0.0) return tile_columns <= 3072 ? 3 : 4;
+    if (p < 0.75) {
+        if (tile_columns <= 1536) return 1;
+        if (tile_columns <= 3072) return 3;
+        return tile_columns <= 24576 ? 2 : 3;
+    }
+    if (tile_columns <= 1536) return 2;
+    if (p < 0.925) return tile_columns <= 3072 ? 3 : 4;
+    return tile_columns <= 12288 ? 4 : 6;
+}
+
+// The sweep favored v13 above 32 batch rows and up to 96% zero weights.
+constexpr std::optional<GpuSprChoice> select_gpu_spr(int M, int N, int K, double p) {
+    const auto incumbent = select_gpu_spr_incumbent(M, N, K, p);
+    if (incumbent && M > 32 && p <= 0.96 && K > 0 && N > 0) {
+        const int k = select_v13_width(M, N, p);
+        if (N <= 65535 * k)  // v13 supports at most 65535 weight blocks.
+            return GpuSprChoice{GpuSprVariant::v13, k};
+    }
+    return incumbent;
 }
 
 } // namespace spr

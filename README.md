@@ -98,6 +98,20 @@ make bench-gpu BENCH_ARGS="--M 1 --K 1024 --N 4096 --s 0.9 --k 4 --kernels =tcsc
 make bench-gpu BENCH_ARGS="--M 32 --K 1024 --N 4096 --s 0.9 --k 4 --kernels =tcsc.merged.cuda,=spr.v9.cuda --ref-rows -1"
 ```
 
+Pass `--kernels auto` to select the GPU SPR kernel and width from the input shape
+and the fraction of zero weights in W. For example:
+
+```sh
+make bench-gpu BENCH_ARGS="--kernels auto --M 4096 --K 4096 --N 14336 --s 0.95"
+```
+
+Auto selects v13 for nonempty products with `M > 32` and a measured zero
+fraction `p <= 0.96`. Its width rule uses sparsity and `N * ceil(M / 128)`,
+the number of output columns across all 128-row tiles. For the example above it
+selects k=6 at 95% zeros, k=4 at 90%, and k=3 at 50%.
+The existing v9/v11/v12 rules handle the other workloads and the fallback
+when the v13 configuration is unavailable or exceeds its weight-block limit.
+
 Override `NVCC`, `CXX`, `NVCCFLAGS` or `CUDA_ARCH` as needed; CUDA defaults to
 `-O3 -lineinfo -std=c++17 -arch=native`. The GPU edge suite covers empty dimensions,
 all-zero blocks, ragged shapes, k=1/3/8/16, the 16-bit K boundary, two input bindings,
