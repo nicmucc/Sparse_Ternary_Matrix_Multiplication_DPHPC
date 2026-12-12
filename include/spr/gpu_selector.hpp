@@ -33,10 +33,6 @@ constexpr std::optional<GpuSprChoice> select_gpu_spr_incumbent(int M, int N, int
             return GpuSprChoice{GpuSprVariant::v9, 16};
         if (M >= 17 && M <= 32 && p >= 0.765 && p < 0.78)
             return GpuSprChoice{GpuSprVariant::v9, 1};
-        if (M == 1) {
-            if (N * (1.0 - p) >= 4096)
-                return GpuSprChoice{GpuSprVariant::v11, 2};
-        }
         if (M >= 2 && M <= 8) {
             if (N * (1.0 - p) >= 4096)
                 return GpuSprChoice{GpuSprVariant::v12, 32};
@@ -86,8 +82,16 @@ constexpr std::optional<GpuSprChoice> select_gpu_spr_incumbent(int M, int N, int
 
     // Kernels support at most 65535 output blocks.
     const int min_k = (N + 65534) / 65535;
-    if (M == 1 && min_k <= 16)
-        return GpuSprChoice{GpuSprVariant::v11, min_k > 0 ? min_k : 1};
+    // M = 1: v11. Wider blocks store fewer row ids but leave lanes idle on small slots, so the
+    // width grows with the number of nonzero weights; dense weights (few, large slots) take one more.
+    // Cold-L2 sweep on the RTX 5060 Ti: 9 shapes x 12 sparsities, checked on 3 held-out shapes.
+    if (M == 1 && min_k <= 16) {
+        const double nnz = double(K) * N * (1.0 - p);
+        int k = 1;
+        if (nnz > 2.6e6 && p < 0.75)
+            k = (nnz > 9.4e6 ? 3 : 2) + (p <= 0.05 ? 1 : 0);
+        return GpuSprChoice{GpuSprVariant::v11, k > min_k ? k : min_k};
+    }
 
     const bool prefer_split = M > 0 && M <= 32 &&
                               !(M > 8 && p >= 0.89) && !(M > 16 && p >= 0.78);
